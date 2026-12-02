@@ -32,6 +32,14 @@ We have received reports of deceptive websites and unofficial mobile apps (e.g. 
 
 The documentation is available at [https://docs.teslamate.org](https://docs.teslamate.org/)
 
+## Docker Compose 快速開始（繁體中文）
+
+若使用本儲存庫根目錄的 [`docker-compose.yml`](docker-compose.yml)，請先看[快速入門](QuickStart.md)。Compose 會從目前的 checkout 建置 TeslaMate，以及在 Grafana 官方底層上加入本專案儀表板與設定；PostgreSQL 和 Mosquitto 仍使用公開官方映像。
+
+部署前，請選擇已完成安全掃描的 `main` 提交，在 `.env` 設定加密金鑰及各自的密碼，並確認外部 `public-web` 網路已存在。預設不發布主機連接埠，透過加入 `public-web` 的反向代理存取。若要直接使用 `主機IP:4000`（TeslaMate）或 `主機IP:3000`（Grafana），請依快速入門加上選用的連接埠覆寫檔，並用防火牆限制存取來源。
+
+進階設定與掃描範圍請見[繁中 Compose 部署指南](DOCKER-COMPOSE.zh-TW.md)與 [CI 品質與安全檢查](.github/ci-security.zh-TW.md)。
+
 ## Features
 
 ### General
