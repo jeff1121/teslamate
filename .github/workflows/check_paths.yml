@@ -14,9 +14,7 @@ on:
         description: "changes to Rust code"
         value: ${{ jobs.check_paths.outputs.rust }}
 
-permissions:
-  contents: read
-
+# 繼承呼叫端的權限，讓 PR 能讀取變更檔案清單。
 jobs:
   check_paths:
     name: Check paths
