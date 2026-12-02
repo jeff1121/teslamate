@@ -22,15 +22,16 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: 掃描相依元件漏洞
+      - name: 掃描相依元件漏洞與 Dockerfile 設定
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
           TRIVY_INCLUDE_DEV_DEPS: "true"
+          TRIVY_MISCONFIG_SCANNERS: dockerfile
         with:
           version: v0.70.0
           scan-type: fs
           scan-ref: .
-          scanners: vuln
+          scanners: vuln,misconfig
           format: json
           output: trivy-results.json
           cache: "false"
@@ -42,4 +43,58 @@ jobs:
         with:
           name: trivy-results
           path: trivy-results.json
+          if-no-files-found: error
+
+  scan-image:
+    name: 掃描成品映像（${{ matrix.service }}）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [teslamate, grafana]
+
+    steps:
+      - name: 取出待掃描版本
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 從當前提交建置並確認本機映像
+        id: build
+        env:
+          SERVICE: ${{ matrix.service }}
+          COMPOSE_PROJECT_NAME: trivy-scan
+          # 佔位值僅供 Compose 解析必填執行期變數，不啟動服務。
+          TM_ENCRYPTION_KEY: ci-build-only
+          TM_DB_PASS: ci-build-only
+          GRAFANA_PW: ci-build-only
+        run: |
+          docker compose --env-file /dev/null -f docker-compose.yml build "$SERVICE"
+          image="$(docker compose --env-file /dev/null -f docker-compose.yml config --images "$SERVICE")"
+          test "$image" = "$COMPOSE_PROJECT_NAME-$SERVICE"
+          docker image inspect --format '{{.Id}}' "$image"
+          printf 'image=%s\n' "$image" >> "$GITHUB_OUTPUT"
+
+      - name: 只掃描此 runner 建好的映像
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IMAGE_SRC: docker
+        with:
+          version: v0.70.0
+          scan-type: image
+          scan-ref: ${{ steps.build.outputs.image }}
+          scanners: vuln
+          format: json
+          output: trivy-${{ matrix.service }}-image.json
+          cache: "false"
+          exit-code: "0"
+
+      - name: 保存成品映像掃描結果
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-${{ matrix.service }}-image
+          path: trivy-${{ matrix.service }}-image.json
           if-no-files-found: error

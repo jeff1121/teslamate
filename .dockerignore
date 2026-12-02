@@ -10,3 +10,6 @@ elixir/priv/static/assets
 **/node_modules
 import/
 teslamate.bck
+# 本機環境檔由 Compose 在執行期讀取，不送進建置情境。
+**/.env
+**/.env.*

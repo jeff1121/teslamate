@@ -19,7 +19,10 @@ services:
   teslamate:
     <<: *common-config
     networks: *web-networks
-    image: "${TESLAMATE_IMAGE:-docker.io/teslamate/teslamate:latest}"
+    build:
+      context: .
+      dockerfile: Dockerfile
+    pull_policy: build
     environment:
       ENCRYPTION_KEY: "${TM_ENCRYPTION_KEY:?請設定 TM_ENCRYPTION_KEY}"
       DATABASE_USER: "${TM_DB_USER:-teslamate}"
@@ -45,8 +48,11 @@ services:
   grafana:
     <<: *common-config
     networks: *web-networks
-    # 採用內建 TeslaMate 儀表板與資料來源的官方專案映像。
-    image: "${GRAFANA_IMAGE:-docker.io/teslamate/grafana:latest}"
+    # 沿用固定摘要的 Grafana 官方底層，從本機加入儀表板與設定。
+    build:
+      context: .
+      dockerfile: grafana/Dockerfile
+    pull_policy: build
     environment:
       DATABASE_USER: "${TM_DB_USER:-teslamate}"
       DATABASE_PASS: "${TM_DB_PASS:?請設定 TM_DB_PASS}"
