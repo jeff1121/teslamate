@@ -1,0 +1,80 @@
+# 使用 .env.example 建立 .env，填寫加密金鑰與密碼。
+# public-web 是既有的反向代理網路；對外開放前請設定 HTTPS 與存取驗證。
+x-common-config: &common-config
+  restart: unless-stopped
+  networks:
+    - teslamate
+  logging:
+    driver: json-file
+    options:
+      max-size: "10224m"
+      max-file: "30"
+
+# 只有網頁服務加入反向代理網路，資料庫與 MQTT 留在專用網路。
+x-web-networks: &web-networks
+  - teslamate
+  - public-web
+
+services:
+  teslamate:
+    <<: *common-config
+    networks: *web-networks
+    image: "${TESLAMATE_IMAGE:-docker.io/teslamate/teslamate:latest}"
+    environment:
+      ENCRYPTION_KEY: "${TM_ENCRYPTION_KEY:?請設定 TM_ENCRYPTION_KEY}"
+      DATABASE_USER: "${TM_DB_USER:-teslamate}"
+      DATABASE_PASS: "${TM_DB_PASS:?請設定 TM_DB_PASS}"
+      DATABASE_NAME: "${TM_DB_NAME:-teslamate}"
+      DATABASE_HOST: database
+      MQTT_HOST: mosquitto
+    volumes:
+      - ./import:/opt/app/import
+    cap_drop:
+      - ALL
+
+  database:
+    <<: *common-config
+    image: "${POSTGRES_IMAGE:-docker.io/library/postgres:19-trixie}"
+    environment:
+      POSTGRES_USER: "${TM_DB_USER:-teslamate}"
+      POSTGRES_PASSWORD: "${TM_DB_PASS:?請設定 TM_DB_PASS}"
+      POSTGRES_DB: "${TM_DB_NAME:-teslamate}"
+    volumes:
+      - teslamate-db:/var/lib/postgresql
+
+  grafana:
+    <<: *common-config
+    networks: *web-networks
+    # 採用內建 TeslaMate 儀表板與資料來源的官方專案映像。
+    image: "${GRAFANA_IMAGE:-docker.io/teslamate/grafana:latest}"
+    environment:
+      DATABASE_USER: "${TM_DB_USER:-teslamate}"
+      DATABASE_PASS: "${TM_DB_PASS:?請設定 TM_DB_PASS}"
+      DATABASE_NAME: "${TM_DB_NAME:-teslamate}"
+      DATABASE_HOST: database
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_SECURITY_ADMIN_USER: "${GRAFANA_USER:-admin}"
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_PW:?請設定 GRAFANA_PW}"
+    volumes:
+      - teslamate-grafana-data:/var/lib/grafana
+
+  mosquitto:
+    <<: *common-config
+    image: "${MOSQUITTO_IMAGE:-docker.io/library/eclipse-mosquitto:2}"
+    command: mosquitto -c /mosquitto-no-auth.conf
+    volumes:
+      - mosquitto-conf:/mosquitto/config
+      - mosquitto-data:/mosquitto/data
+
+networks:
+  teslamate:
+    name: teslamate
+  public-web:
+    name: public-web
+    external: true
+
+volumes:
+  teslamate-db:
+  teslamate-grafana-data:
+  mosquitto-conf:
+  mosquitto-data:
