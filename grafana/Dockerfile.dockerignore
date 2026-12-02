@@ -4,3 +4,6 @@
 !grafana
 !NOTICE
 !LICENSE
+# 白名單內的本機環境檔也不得送進建置情境。
+**/.env
+**/.env.*
