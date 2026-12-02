@@ -1,0 +1,41 @@
+name: Syft 原始碼 SBOM
+
+on:
+  pull_request:
+    branches: ["main"]
+  push:
+    branches: ["main"]
+
+permissions: {}
+
+jobs:
+  generate:
+    name: 產生原始碼軟體物料清單
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: 取出待掃描版本
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 以 Syft 產生 SPDX JSON
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: .
+          syft-version: v1.57.2
+          format: spdx-json
+          output-file: source-sbom.spdx.json
+          upload-release-assets: false
+          dependency-snapshot: false
+          upload-artifact: false
+
+      - name: 保存原始碼 SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: source-sbom-spdx
+          path: source-sbom.spdx.json
+          if-no-files-found: error

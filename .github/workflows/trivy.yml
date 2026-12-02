@@ -1,0 +1,45 @@
+name: Trivy 相依元件漏洞掃描
+
+on:
+  pull_request:
+    branches: ["main"]
+  push:
+    branches: ["main"]
+
+permissions: {}
+
+jobs:
+  scan:
+    name: 掃描原始碼相依元件
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+
+    steps:
+      - name: 取出待掃描版本
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 掃描相依元件漏洞
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_INCLUDE_DEV_DEPS: "true"
+        with:
+          version: v0.70.0
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln
+          format: json
+          output: trivy-results.json
+          cache: "false"
+          # 發現漏洞只回報；工具錯誤仍使工作失敗。
+          exit-code: "0"
+
+      - name: 保存 Trivy JSON 掃描結果
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-results
+          path: trivy-results.json
+          if-no-files-found: error
