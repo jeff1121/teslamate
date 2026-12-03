@@ -1,0 +1,21 @@
+@page "/"
+@model IndexModel
+@{
+    ViewData["Title"] = "開始授權";
+}
+<h1>TeslaMate 權杖工具</h1>
+<p class="intro">以自己登錄的 Fleet 應用程式授權。完成後，這個瀏覽器會直接顯示兩個權杖。</p>
+<section class="panel" aria-label="開始授權">
+    @if (Model.ErrorMessage is { } message)
+    {
+        <p class="error" role="alert">@message</p>
+    }
+    <form method="post" asp-page="/Index" asp-antiforgery="true">
+        <label for="operator-key">操作者金鑰</label>
+        <input type="password" name="operatorKey" id="operator-key" maxlength="128" required
+               autocomplete="off" aria-describedby="key-hint" />
+        <p id="key-hint" class="hint">這是你在 Web App 上設定的金鑰，不是 Tesla 帳號密碼。</p>
+        <button type="submit">前往 Tesla 官方授權</button>
+    </form>
+</section>
+<p class="hint">只在 Tesla 官網輸入 Tesla 帳密及雙重驗證資訊。</p>
