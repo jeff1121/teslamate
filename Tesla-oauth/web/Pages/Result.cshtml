@@ -1,0 +1,23 @@
+@page "/result"
+@model ResultModel
+@{
+    ViewData["Title"] = "授權結果";
+}
+@if (Model.Tokens is { } tokens)
+{
+    <h1>權杖已就緒</h1>
+    <p class="intro">請複製到你自己的 Fleet 模式 TeslaMate。這個頁面只顯示一次，重新整理後不會再出現。</p>
+    <section class="panel" aria-label="Tesla 權杖">
+        <label for="access-token">Access Token</label>
+        <textarea id="access-token" rows="4" readonly spellcheck="false" autocapitalize="off">@tokens.AccessToken</textarea>
+        <label for="refresh-token">Refresh Token</label>
+        <textarea id="refresh-token" rows="4" readonly spellcheck="false" autocapitalize="off">@tokens.RefreshToken</textarea>
+    </section>
+    <p class="hint">權杖如同密碼，請勿分享截圖或將它們貼到聊天。用完請關閉此頁並清除剪貼簿。</p>
+}
+else
+{
+    <h1>沒有可顯示的權杖</h1>
+    <p class="intro">授權可能未完成、已過期，或這組權杖已經顯示過。請回首頁重新開始。</p>
+}
+<p><a href="/">回首頁</a></p>

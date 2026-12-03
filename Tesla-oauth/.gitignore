@@ -1,0 +1,10 @@
+bin/
+obj/
+TestResults/
+.env
+.env.*
+!.env.example
+appsettings.*.json
+*.user
+*.pfx
+*.key

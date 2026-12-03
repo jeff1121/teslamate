@@ -53,38 +53,24 @@ Compose 會從本機建置 TeslaMate 和 Grafana 專案層，並可重用未變�
 
 ## 5. 開啟網頁
 
-### 預設：透過反向代理
+### 從可信的區域網路存取
 
-根目錄的 Compose 不發布主機連接埠。讓反向代理容器加入 `public-web`，設定 HTTPS、存取驗證及以下轉發目標：
+根目錄的 Compose 已發布 TeslaMate 的 `4000:4000` 與 Grafana 的 `3000:3000`，不需另外建立連接埠覆寫檔。
+
+- TeslaMate：`http://主機IP:4000`
+- Grafana：`http://主機IP:3000`
+
+這兩個連接埠會發布在主機的所有網路介面。請先確認防火牆將來源限制在可信網段，不要把明文 HTTP 直接開放到公網。PostgreSQL 和 MQTT 不發布主機連接埠；`public-web` 網路仍須先建立。
+
+Grafana 已停用匿名存取。新部署請用 `GRAFANA_USER`（預設 `admin`）和 `GRAFANA_PW` 登入；既有資料卷則使用原帳密。
+
+### 透過 HTTPS 反向代理
+
+讓反向代理容器加入 `public-web`，設定 HTTPS、存取驗證及下列轉發目標。使用代理不會自動隱藏 `4000` 和 `3000`，仍須限制直接連入主機連接埠。
 
 | 服務      | 反向代理轉發到          |
 | --------- | ----------------------- |
 | TeslaMate | `http://teslamate:4000` |
 | Grafana   | `http://grafana:3000`   |
-
-Grafana 已停用匿名存取。新部署請用設定的管理員帳號（預設 `admin`）和 `GRAFANA_PW` 登入；既有資料卷則使用原帳密。
-
-### 選用：直接使用主機連接埠
-
-若想從可信的區域網路直接開啟網頁，在根目錄新增本機覆寫檔 `docker-compose.ports.yml`。不用修改原 Compose，也不要提交此本機設定：
-
-```yaml
-services:
-  teslamate:
-    ports:
-      - "4000:4000"
-  grafana:
-    ports:
-      - "3000:3000"
-```
-
-這兩個對應未指定綁定 IP，會發布在所有主機網路介面。先以防火牆限制來源，再套用覆寫檔；不要把明文 HTTP 連接埠直接開放到公網。
-
-```sh
-docker compose -f docker-compose.yml -f docker-compose.ports.yml config --quiet
-docker compose -f docker-compose.yml -f docker-compose.ports.yml up -d
-```
-
-套用後可用 `http://主機IP:4000` 開啟 TeslaMate、`http://主機IP:3000` 開啟 Grafana。覆寫檔不會取消 `public-web` 的前置需求，也不會發布 PostgreSQL 或 MQTT 的連接埠。
 
 更多設定與限制請見[繁中 Compose 部署指南](DOCKER-COMPOSE.zh-TW.md)。

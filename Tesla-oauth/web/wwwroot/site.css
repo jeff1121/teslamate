@@ -1,0 +1,131 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f0f9ff;
+  --panel: #ffffff;
+  --text: #142d40;
+  --muted: #475569;
+  --border: #7996a8;
+  --accent: #0369a1;
+  --on-accent: #ffffff;
+  --error: #a11b1b;
+  font-family:
+    system-ui,
+    -apple-system,
+    sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0b1720;
+    --panel: #13242f;
+    --text: #edf6fb;
+    --muted: #a5bac9;
+    --border: #638397;
+    --accent: #8bd5fb;
+    --on-accent: #0c2636;
+    --error: #fda4a4;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  font-size: 1rem;
+  line-height: 1.65;
+}
+main {
+  max-width: 40rem;
+  margin: 10vh auto 0;
+  padding: 0 16px 32px;
+}
+.eyebrow {
+  color: var(--accent);
+  font-weight: 700;
+  font-size: 0.875rem;
+  letter-spacing: 0.065em;
+}
+h1 {
+  font-size: clamp(1.65rem, 4.4vw, 2.35rem);
+  line-height: 1.2;
+  margin: 8px 0;
+}
+.intro {
+  margin: 16px 0 24px;
+}
+.panel {
+  padding: clamp(16px, 4vw, 24px);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+}
+label {
+  display: block;
+  margin-bottom: 8px;
+  font-weight: 650;
+}
+input,
+textarea {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px;
+  color: var(--text);
+  background: var(--bg);
+  font: inherit;
+}
+input {
+  min-height: 48px;
+}
+textarea {
+  font-family: ui-monospace, monospace;
+  margin-bottom: 16px;
+  resize: vertical;
+  overflow-wrap: anywhere;
+}
+textarea:last-child {
+  margin-bottom: 0;
+}
+.hint,
+footer {
+  color: var(--muted);
+}
+.hint {
+  margin: 8px 0 16px;
+}
+button,
+a {
+  color: var(--accent);
+}
+button {
+  min-height: 48px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  padding: 8px 18px;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+  color: var(--on-accent);
+  background: var(--accent);
+}
+button:hover {
+  filter: contrast(1.13);
+}
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+.error {
+  color: var(--error);
+  margin-top: 0;
+}
+footer {
+  margin-top: 24px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  font-size: 0.9rem;
+}
