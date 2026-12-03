@@ -34,6 +34,8 @@ volumes:
   mosquitto-conf:
   mosquitto-data:
 
+
+
 services:
   teslamate:
     <<: *common-config
@@ -52,16 +54,6 @@ services:
       - ./import:/opt/app/import
     cap_drop:
       - ALL
-
-  database:
-    <<: *common-config
-    image: "${POSTGRES_IMAGE:-docker.io/library/postgres:19-trixie}"
-    environment:
-      POSTGRES_USER: "${TM_DB_USER:-teslamate}"
-      POSTGRES_PASSWORD: "${TM_DB_PASS:?請設定 TM_DB_PASS}"
-      POSTGRES_DB: "${TM_DB_NAME:-teslamate}"
-    volumes:
-      - teslamate-db:/var/lib/postgresql
 
   grafana:
     <<: *common-config
@@ -88,3 +80,14 @@ services:
     volumes:
       - mosquitto-conf:/mosquitto/config
       - mosquitto-data:/mosquitto/data
+
+  database:
+    <<: *common-config
+    image: "${POSTGRES_IMAGE:-docker.io/library/postgres:19-trixie}"
+    environment:
+      POSTGRES_USER: "${TM_DB_USER:-teslamate}"
+      POSTGRES_PASSWORD: "${TM_DB_PASS:?請設定 TM_DB_PASS}"
+      POSTGRES_DB: "${TM_DB_NAME:-teslamate}"
+    volumes:
+      - teslamate-db:/var/lib/postgresql
+
