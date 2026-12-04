@@ -13,3 +13,5 @@ teslamate.bck
 # 本機環境檔由 Compose 在執行期讀取，不送進建置情境。
 **/.env
 **/.env.*
+# 遙測使用獨立官方映像，範本及本機秘密均不送進 TeslaMate 建置情境。
+fleet-telemetry/

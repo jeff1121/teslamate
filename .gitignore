@@ -75,3 +75,12 @@ config/*.env
 
 # Codegraph
 .codegraph/
+
+# 遙測目錄僅追蹤範本；排除所有本機設定、憑證、私鑰與帳密。
+/fleet-telemetry/*
+!/fleet-telemetry/README.md
+!/fleet-telemetry/compose.mqtt-acl.yml
+!/fleet-telemetry/config.example.json
+!/fleet-telemetry/vehicle-telemetry-fields.example.json
+!/fleet-telemetry/mosquitto.example.conf
+!/fleet-telemetry/mosquitto.example.acl
