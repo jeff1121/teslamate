@@ -7,7 +7,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Harness self-test \u2014 machinery evidence, not a behaviour contract. Exercises the too_many_request error form: {\"error\": {\"too_many_request\": 900}} is decoded to the 3-tuple TeslaMate.Api returns, served once to the strict fetch of a declared suspend_logging call (reply pinned in calls in the same form) and once to the parked poll (fetch-result handler backoff, no fuse melt, healthy stays true); both serves count like any API event. Two online payloads settle the terminal away from the error.",
+  "description": "Harness self-test \u2014 machinery evidence, not a behaviour contract. Exercises the too_many_requests error form: {\"error\": {\"too_many_requests\": 900}} is decoded to the 3-tuple TeslaMate.Api returns, served once to the strict fetch of a declared suspend_logging call (reply pinned in calls in the same form) and once to the parked poll (fetch-result handler backoff, no fuse melt, healthy stays true); both serves count like any API event. Two online payloads settle the terminal away from the error.",
   "events": [
     {
       "snapshot": true,
@@ -64,12 +64,12 @@
     },
     {
       "error": {
-        "too_many_request": 900
+        "too_many_requests": 900
       }
     },
     {
       "error": {
-        "too_many_request": 900
+        "too_many_requests": 900
       }
     },
     {

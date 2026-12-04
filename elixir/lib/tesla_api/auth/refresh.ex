@@ -15,7 +15,6 @@ defmodule TeslaApi.Auth.Refresh do
       client_id ->
         data = %{
           grant_type: "refresh_token",
-          scope: "openid email offline_access",
           client_id: client_id,
           refresh_token: auth.refresh_token
         }
@@ -36,14 +35,14 @@ defmodule TeslaApi.Auth.Refresh do
        )
        when is_binary(token) and is_integer(expires_in) do
     {:ok,
-     %Auth{
+     Auth.with_claims(%Auth{
        token: token,
        type: body["token_type"],
        expires_in: expires_in,
        # RFC 6749 §6: without a new refresh token the current one stays valid.
        refresh_token: body["refresh_token"] || auth.refresh_token,
        created_at: body["created_at"]
-     }}
+     })}
   end
 
   # 不跟隨重導，也不將上游提供的目的網址帶入錯誤訊息。

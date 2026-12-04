@@ -601,7 +601,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
         {:keep_state, data,
          [broadcast_fetch(false), broadcast_summary(), schedule_fetch(30, data)]}
 
-      {:error, :too_many_request, retry_after} ->
+      {:error, :too_many_requests, retry_after} ->
         Logger.error("Too many request / Retry after #{retry_after} seconds", car_id: data.car.id)
 
         {:keep_state, %Data{data | retry_after: :waiting},
@@ -1913,8 +1913,8 @@ defmodule TeslaMate.Vehicles.Vehicle do
       {:ok, %V{}} ->
         {:error, :gateway_error}
 
-      {:error, :too_many_request, retry_after} ->
-        {:error, {:too_many_request, retry_after}}
+      {:error, :too_many_requests, retry_after} ->
+        {:error, {:too_many_requests, retry_after}}
 
       {:error, reason} ->
         {:error, reason}

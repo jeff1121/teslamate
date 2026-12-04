@@ -150,7 +150,7 @@ defmodule TeslaMateWeb.CarLive.Indextest do
     @tag :signed_in
     test "explains a rate limited API", ctx do
       %{conn: conn, answer: answer, list_vehicles: list_vehicles} = ctx
-      :ok = answer(answer, {:error, :too_many_request, 30})
+      :ok = answer(answer, {:error, :too_many_requests, 30})
 
       with_mock Api, [:passthrough], list_vehicles: list_vehicles do
         assert {:ok, view, _html} = live(conn, "/")

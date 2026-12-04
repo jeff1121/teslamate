@@ -5,17 +5,20 @@ defmodule TeslaMate.Api do
 
   alias TeslaMate.Auth.Tokens
   alias TeslaMate.{Vehicles, Convert}
-  alias TeslaApi.Auth
-
-  alias Finch.Response
+  alias TeslaApi.{Auth, User}
 
   import Core.Dependency, only: [call: 3, call: 2]
 
   defmodule State do
-    defstruct name: nil, deps: %{}, refresh_timer: nil
+    # `last_refresh_at` 與 `now` 用於刷新冷卻：以單調時間（毫秒）計，
+    # `now` 可在測試中注入。
+    defstruct name: nil, deps: %{}, refresh_timer: nil, last_refresh_at: nil, now: nil
   end
 
   @timeout :timer.minutes(2)
+  # 兩次實際刷新之間的最短間隔。多台車同時收到 401 時，每台都會要求刷新，
+  # 但刷新權杖是單次使用的旋轉權杖，只有第一個請求應該真的送往上游。
+  @refresh_cooldown :timer.seconds(30)
   @name __MODULE__
 
   # API
@@ -64,18 +67,9 @@ defmodule TeslaMate.Api do
     end
   end
 
-  def sign_in(name \\ @name, args)
-
-  def sign_in(name, %Tokens{} = tokens) do
+  def sign_in(name \\ @name, %Tokens{} = tokens) do
     case fetch_auth(name) do
-      {:error, :not_signed_in} -> GenServer.call(name, {:sign_in, [tokens]}, @timeout)
-      {:ok, %Auth{}} -> {:error, :already_signed_in}
-    end
-  end
-
-  def sign_in(name, {email, password}) do
-    case fetch_auth(name) do
-      {:error, :not_signed_in} -> GenServer.call(name, {:sign_in, [email, password]}, @timeout)
+      {:error, :not_signed_in} -> GenServer.call(name, {:sign_in, tokens}, @timeout)
       {:ok, %Auth{}} -> {:error, :already_signed_in}
     end
   end
@@ -105,15 +99,20 @@ defmodule TeslaMate.Api do
       )
 
     ^name = :ets.new(name, [:named_table, :set, :public, read_concurrency: true])
-    state = %State{name: name, deps: deps}
+    now = Keyword.get(opts, :now, fn -> System.monotonic_time(:millisecond) end)
+    state = %State{name: name, deps: deps, now: now}
 
     state =
       case call(deps.auth, :get_tokens) do
         %Tokens{access: at, refresh: rt} when is_binary(at) and is_binary(rt) ->
-          restored_tokens = %Auth{token: at, refresh_token: rt, expires_in: 10 * 60}
+          # 儲存的權杖不重新驗證：是否有效交由刷新端點判定。
+          restored_tokens =
+            Auth.with_claims(%Auth{token: at, refresh_token: rt, expires_in: 10 * 60})
+
+          {result, state} = refresh_tokens(restored_tokens, state)
 
           {:ok, state} =
-            case refresh_tokens(restored_tokens) do
+            case result do
               {:ok, refreshed_tokens} ->
                 :ok = call(deps.auth, :save, [refreshed_tokens])
                 true = insert_auth(name, refreshed_tokens)
@@ -139,37 +138,32 @@ defmodule TeslaMate.Api do
   end
 
   @impl true
-  def handle_call({:sign_in, args}, _, %State{} = state) do
-    case args do
-      [args, callback] when is_function(callback) -> apply(callback, args)
-      [%Tokens{} = t] -> Auth.refresh(%Auth{token: t.access, refresh_token: t.refresh})
-    end
-    |> case do
-      {:ok, %Auth{} = auth} ->
-        true = insert_auth(state.name, auth)
-        :ok = call(state.deps.auth, :save, [auth])
-        :ok = call(state.deps.vehicles, :restart)
-        {:ok, state} = schedule_refresh(auth, state)
-        :ok = :fuse.reset(fuse_name(state.name))
+  def handle_call({:sign_in, %Tokens{} = tokens}, _from, %State{} = state) do
+    auth = %Auth{token: tokens.access, refresh_token: tokens.refresh}
 
-        {:reply, :ok, state}
+    # 先檢查貼入的權杖內容，明顯貼錯時不會把刷新權杖送出去。
+    with {:ok, auth} <- Auth.validate_fleet_token(auth),
+         {{:ok, %Auth{} = auth}, state} <- refresh_upstream(auth, state) do
+      # 刷新權杖是單次使用的旋轉權杖：舊的已被用掉，所以先保存新的，再確認區域。
+      :ok = call(state.deps.auth, :save, [auth])
 
-      {:ok, {:captcha, captcha, callback}} ->
-        wrapped_callback = fn captcha_code ->
-          GenServer.call(state.name, {:sign_in, [[captcha_code], callback]}, @timeout)
-        end
+      case User.verify_region(auth) do
+        :ok ->
+          true = insert_auth(state.name, auth)
+          :ok = call(state.deps.vehicles, :restart)
+          {:ok, state} = schedule_refresh(auth, state)
+          :ok = :fuse.reset(fuse_name(state.name))
 
-        {:reply, {:ok, {:captcha, captcha, wrapped_callback}}, state}
+          {:reply, :ok, state}
 
-      {:ok, {:mfa, devices, callback}} ->
-        wrapped_callback = fn device_id, mfa_passcode ->
-          GenServer.call(state.name, {:sign_in, [[device_id, mfa_passcode], callback]}, @timeout)
-        end
-
-        {:reply, {:ok, {:mfa, devices, wrapped_callback}}, state}
-
-      {:error, %TeslaApi.Error{} = e} ->
-        {:reply, {:error, e}, state}
+        {:error, %TeslaApi.Error{} = e} ->
+          # 區域不符或無法確認：不登入，也不留下這組權杖。
+          :ok = call(state.deps.auth, :delete_tokens)
+          {:reply, {:error, e}, state}
+      end
+    else
+      {:error, %TeslaApi.Error{} = e} -> {:reply, {:error, e}, state}
+      {{:error, %TeslaApi.Error{} = e}, state} -> {:reply, {:error, e}, state}
     end
   end
 
@@ -178,31 +172,19 @@ defmodule TeslaMate.Api do
     if is_reference(state.refresh_timer), do: Process.cancel_timer(state.refresh_timer)
     :ok = call(state.deps.auth, :delete_tokens)
     :ok = call(state.deps.vehicles, :restart)
-    {:reply, :ok, %State{state | refresh_timer: nil}}
+    {:reply, :ok, %State{state | refresh_timer: nil, last_refresh_at: nil}}
   end
 
   @impl true
   def handle_info(:refresh_auth, %State{name: name} = state) do
     case fetch_auth(name) do
       {:ok, tokens} ->
-        Logger.info("Refreshing access token ...")
-
-        case Auth.refresh(tokens) do
-          {:ok, refreshed_tokens} ->
-            true = insert_auth(name, refreshed_tokens)
-            :ok = call(state.deps.auth, :save, [refreshed_tokens])
-            {:ok, state} = schedule_refresh(refreshed_tokens, state)
-            :ok = :fuse.reset(fuse_name(name))
-            {:noreply, state}
-
-          {:error, reason} ->
-            Logger.warning("Token refresh failed: #{inspect(reason, pretty: true)}")
-            Logger.warning("Retrying in 5 minutes...")
-
-            if is_reference(state.refresh_timer), do: Process.cancel_timer(state.refresh_timer)
-            refresh_timer = Process.send_after(self(), :refresh_auth, :timer.minutes(5))
-
-            {:noreply, %State{state | refresh_timer: refresh_timer}}
+        if cooling_down?(state) do
+          Logger.debug("Skipping token refresh: the last one was less than 30 seconds ago")
+          {:noreply, state}
+        else
+          Logger.info("Refreshing access token ...")
+          refresh(tokens, state)
         end
 
       {:error, reason} ->
@@ -218,16 +200,52 @@ defmodule TeslaMate.Api do
 
   ## Private
 
-  defp refresh_tokens(%Auth{} = tokens) do
+  defp refresh(%Auth{} = tokens, %State{name: name} = state) do
+    case refresh_upstream(tokens, state) do
+      {{:ok, refreshed_tokens}, state} ->
+        true = insert_auth(name, refreshed_tokens)
+        :ok = call(state.deps.auth, :save, [refreshed_tokens])
+        {:ok, state} = schedule_refresh(refreshed_tokens, state)
+        :ok = :fuse.reset(fuse_name(name))
+        {:noreply, state}
+
+      {{:error, reason}, state} ->
+        Logger.warning("Token refresh failed: #{inspect(reason, pretty: true)}")
+        Logger.warning("Retrying in 5 minutes...")
+
+        if is_reference(state.refresh_timer), do: Process.cancel_timer(state.refresh_timer)
+        refresh_timer = Process.send_after(self(), :refresh_auth, :timer.minutes(5))
+
+        {:noreply, %State{state | refresh_timer: refresh_timer}}
+    end
+  end
+
+  # 每一次真正送往上游的刷新都計入冷卻，不論成功與否：失敗時重打只會多燒一次
+  # 單次使用的刷新權杖，改由 5 分鐘後的計時器重試。
+  defp refresh_upstream(%Auth{} = tokens, %State{} = state) do
+    result = Auth.refresh(tokens)
+    {result, %State{state | last_refresh_at: state.now.()}}
+  end
+
+  defp cooling_down?(%State{last_refresh_at: nil}), do: false
+
+  defp cooling_down?(%State{last_refresh_at: last, now: now}),
+    do: now.() - last < @refresh_cooldown
+
+  defp refresh_tokens(%Auth{} = tokens, %State{} = state) do
     case Application.get_env(:teslamate, :disable_token_refresh, false) do
       true ->
         Logger.info("Token refresh is disabled")
-        {:ok, tokens}
+        {{:ok, tokens}, state}
 
       false ->
-        with {:ok, %Auth{} = refresh_tokens} <- Auth.refresh(tokens) do
-          Logger.info("Refreshed api tokens")
-          {:ok, refresh_tokens}
+        case refresh_upstream(tokens, state) do
+          {{:ok, %Auth{}}, _state} = refreshed ->
+            Logger.info("Refreshed api tokens")
+            refreshed
+
+          {{:error, _reason}, _state} = failed ->
+            failed
         end
     end
   end
@@ -282,13 +300,15 @@ defmodule TeslaMate.Api do
             {:error, :unauthorized}
         end
 
-      {:error, %TeslaApi.Error{reason: reason, env: %Response{status: status, body: body}}} ->
-        Logger.error("TeslaApi.Error / #{status} – #{inspect(body, pretty: true)}")
-        {:error, reason}
+      # 限流要先於其他帶有回應的錯誤比對，否則 retry-after 秒數會遺失。
+      {:error, %TeslaApi.Error{reason: :too_many_requests, message: retry_after}} ->
+        Logger.warning("TeslaApi.Error / :too_many_requests #{retry_after}")
+        {:error, :too_many_requests, retry_after}
 
-      {:error, %TeslaApi.Error{reason: :too_many_request, message: retry_after}} ->
-        Logger.warning("TeslaApi.Error / :too_many_request #{retry_after}")
-        {:error, :too_many_request, retry_after}
+      # 只記錄狀態碼與原因，不記錄上游回應本文。
+      {:error, %TeslaApi.Error{reason: reason, env: %Tesla.Env{status: status}}} ->
+        Logger.error("TeslaApi.Error / #{status} – #{inspect(reason)}")
+        {:error, reason}
 
       {:error, %TeslaApi.Error{reason: reason, message: msg}} ->
         if is_binary(msg) and msg != "", do: Logger.warning("TeslaApi.Error / #{msg}")

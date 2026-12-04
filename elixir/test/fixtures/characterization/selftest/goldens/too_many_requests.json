@@ -3,7 +3,7 @@
     {
       "suspend_logging": {
         "error": {
-          "too_many_request": 900
+          "too_many_requests": 900
         }
       }
     }

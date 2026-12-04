@@ -47,7 +47,7 @@ defmodule TeslaMate.Vehicles do
   @type discovery ::
           {:ok, [Car.t()]}
           | {:error,
-             :no_vehicles | :not_signed_in | :too_many_request | Ecto.Changeset.t() | term}
+             :no_vehicles | :not_signed_in | :too_many_requests | Ecto.Changeset.t() | term}
 
   def start_link(opts) do
     GenServer.start_link(__MODULE__, opts, name: @name)
@@ -86,7 +86,7 @@ defmodule TeslaMate.Vehicles do
     case TeslaMate.Api.list_vehicles() do
       {:ok, []} -> {:error, :no_vehicles}
       {:ok, vehicles} -> start_missing(vehicles)
-      {:error, :too_many_request, _retry_after} -> {:error, :too_many_request}
+      {:error, :too_many_requests, _retry_after} -> {:error, :too_many_requests}
       {:error, reason} -> {:error, reason}
     end
   end
@@ -272,7 +272,7 @@ defmodule TeslaMate.Vehicles do
       {:error, :not_signed_in} ->
         fallback_vehicles()
 
-      {:error, :too_many_request, retry_after} ->
+      {:error, :too_many_requests, retry_after} ->
         Logger.warning("Could not get vehicles: rate limited, retry after #{retry_after}s")
         fallback_vehicles()
 
