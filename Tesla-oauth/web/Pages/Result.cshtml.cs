@@ -7,9 +7,11 @@ using TeslaOAuth.Web.Services;
 namespace TeslaOAuth.Web.Pages;
 
 [Authorize]
-public sealed class ResultModel(OAuthTransactions transactions) : PageModel
+public sealed class ResultModel(OAuthTransactions transactions, FleetOptions settings) : PageModel
 {
     public FleetTokens? Tokens { get; private set; }
+    public string Region => settings.Region;
+    public string Audience => settings.Audience;
 
     public async Task OnGetAsync()
     {

@@ -8,6 +8,14 @@
     <h1>權杖已就緒</h1>
     <p class="intro">請複製到你自己的 Fleet 模式 TeslaMate。這個頁面只顯示一次，重新整理後不會再出現。</p>
     <section class="panel" aria-label="Tesla 權杖">
+        <dl class="grant-details">
+            <dt>授權區域（Audience）</dt>
+            <dd>@(Model.Region)（@(Model.Audience)）</dd>
+            <dt>已核准的權限範圍（Scopes）</dt>
+            <dd>@tokens.GrantedScopes</dd>
+            <dt>Access Token 效期</dt>
+            <dd>@tokens.ExpiresIn 秒</dd>
+        </dl>
         <label for="access-token">Access Token</label>
         <textarea id="access-token" rows="4" readonly spellcheck="false" autocapitalize="off">@tokens.AccessToken</textarea>
         <label for="refresh-token">Refresh Token</label>
@@ -18,6 +26,6 @@
 else
 {
     <h1>沒有可顯示的權杖</h1>
-    <p class="intro">授權可能未完成、已過期，或這組權杖已經顯示過。請回首頁重新開始。</p>
+    <p class="intro">授權可能未完成、必要權限不足、已過期，或這組權杖已經顯示過。請回首頁重新開始。</p>
 }
 <p><a href="/">回首頁</a></p>

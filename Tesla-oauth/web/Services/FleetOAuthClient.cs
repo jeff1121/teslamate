@@ -4,15 +4,19 @@ using Microsoft.AspNetCore.WebUtilities;
 
 namespace TeslaOAuth.Web.Services;
 
-public sealed class FleetTokens(string accessToken, string refreshToken, int expiresIn)
+public sealed class FleetTokens(string accessToken, string refreshToken, int expiresIn, string grantedScopes)
 {
     public string AccessToken { get; } = accessToken;
     public string RefreshToken { get; } = refreshToken;
     public int ExpiresIn { get; } = expiresIn;
+    public string GrantedScopes { get; } = grantedScopes;
 }
 
 public sealed class FleetOAuthClient(HttpClient client, FleetOptions settings)
 {
+    private const string DeviceDataScope = "vehicle_device_data";
+    private const string LocationScope = "vehicle_location";
+    private const string BaseScopes = $"openid offline_access {DeviceDataScope}";
     private static readonly Uri TokenEndpoint = new("https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token");
 
     public string AuthorizeUrl(string state) => QueryHelpers.AddQueryString(
@@ -21,7 +25,7 @@ public sealed class FleetOAuthClient(HttpClient client, FleetOptions settings)
             ["client_id"] = settings.ClientId,
             ["redirect_uri"] = settings.RedirectUri.AbsoluteUri,
             ["response_type"] = "code",
-            ["scope"] = "openid offline_access vehicle_device_data",
+            ["scope"] = settings.IncludeLocation ? $"{BaseScopes} {LocationScope}" : BaseScopes,
             ["require_requested_scopes"] = "true",
             ["state"] = state,
         });
@@ -53,22 +57,50 @@ public sealed class FleetOAuthClient(HttpClient client, FleetOptions settings)
             {
                 return null;
             }
-            if (root.TryGetProperty("scope", out var scope) && scope.ValueKind != JsonValueKind.Null
-                && (scope.ValueKind != JsonValueKind.String || !scope.GetString()!.Split(' ').Contains("vehicle_device_data")))
+            var accessToken = access.GetString();
+            var refreshToken = refresh.GetString();
+            if (string.IsNullOrWhiteSpace(accessToken) || string.IsNullOrWhiteSpace(refreshToken)) return null;
+
+            var grantedScopes = ReadGrantedScopes(root, accessToken);
+            if (!grantedScopes.Contains(DeviceDataScope, StringComparer.Ordinal)
+                || (settings.IncludeLocation && !grantedScopes.Contains(LocationScope, StringComparer.Ordinal)))
             {
                 return null;
             }
 
-            var accessToken = access.GetString();
-            var refreshToken = refresh.GetString();
-            return !string.IsNullOrWhiteSpace(accessToken) && !string.IsNullOrWhiteSpace(refreshToken)
-                ? new FleetTokens(accessToken, refreshToken, expiresIn)
-                : null;
+            return new FleetTokens(accessToken, refreshToken, expiresIn, string.Join(' ', grantedScopes));
         }
-        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException or IOException)
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException or IOException or FormatException)
         {
             // 不傳回上游原始錯誤，避免其中的授權碼或憑證出現在頁面與日誌。
             return null;
         }
     }
+
+    private static string[] ReadGrantedScopes(JsonElement response, string accessToken)
+    {
+        if (response.TryGetProperty("scope", out var scope))
+        {
+            return scope.ValueKind == JsonValueKind.String ? SplitScopes(scope) : [];
+        }
+
+        // Tesla 未送出 scope 時，讀取由固定 HTTPS 端點直接核發的權杖內的 scp。
+        var parts = accessToken.Split('.', 4);
+        if (parts.Length != 3 || parts.Any(string.IsNullOrEmpty)) return [];
+        using var jwt = JsonDocument.Parse(WebEncoders.Base64UrlDecode(parts[1]));
+        if (jwt.RootElement.ValueKind != JsonValueKind.Object || !jwt.RootElement.TryGetProperty("scp", out var claim))
+        {
+            return [];
+        }
+
+        if (claim.ValueKind == JsonValueKind.String) return SplitScopes(claim);
+        if (claim.ValueKind != JsonValueKind.Array) return [];
+        var entries = claim.EnumerateArray().ToArray();
+        return entries.All(entry => entry.ValueKind == JsonValueKind.String)
+            ? entries.Select(entry => entry.GetString()!).ToArray()
+            : [];
+    }
+
+    private static string[] SplitScopes(JsonElement scope) =>
+        scope.GetString()!.Split(' ', StringSplitOptions.RemoveEmptyEntries);
 }
