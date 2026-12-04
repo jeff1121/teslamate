@@ -1,33 +1,29 @@
 defmodule TeslaApi.Auth.Refresh do
   import TeslaApi.Auth, only: [post: 2]
 
-  alias TeslaApi.{Auth, Error}
+  alias TeslaApi.{Auth, Config, Error}
 
-  @web_client_id TeslaApi.Auth.web_client_id()
-
-  # OAuth error codes meaning the refresh token can no longer be used:
-  # invalid_grant per RFC 6749 §5.2, and login_required, which Tesla documents
-  # for an expired or cycled-out refresh token and after a password reset.
+  # 這兩種錯誤表示既有的刷新權杖已無法使用（RFC 6749 §5.2 與 Tesla 的定義）。
   @invalid_token_errors ~w(invalid_grant login_required)
+  @oauth_errors ~w(invalid_client invalid_request unauthorized_client unsupported_grant_type invalid_scope server_error temporarily_unavailable)
 
   def refresh(%Auth{} = auth) do
-    issuer_url =
-      if System.get_env("TESLA_AUTH_HOST", "") == "" do
-        Auth.issuer_url(auth)
-      else
-        System.get_env("TESLA_AUTH_HOST", "") <> System.get_env("TESLA_AUTH_PATH", "")
-      end
+    case Config.client_id() do
+      nil ->
+        error(:missing_client_id, "請設定 TESLA_FLEET_CLIENT_ID。", nil)
 
-    data = %{
-      grant_type: "refresh_token",
-      scope: "openid email offline_access",
-      client_id: System.get_env("TESLA_AUTH_CLIENT_ID", @web_client_id),
-      refresh_token: auth.refresh_token
-    }
+      client_id ->
+        data = %{
+          grant_type: "refresh_token",
+          scope: "openid email offline_access",
+          client_id: client_id,
+          refresh_token: auth.refresh_token
+        }
 
-    "#{issuer_url}/token"
-    |> post(data)
-    |> handle_response(auth)
+        (Config.auth_path() <> "/token")
+        |> post(data)
+        |> handle_response(auth)
+    end
   end
 
   defp handle_response(
@@ -50,16 +46,16 @@ defmodule TeslaApi.Auth.Refresh do
      }}
   end
 
-  defp handle_response({:ok, %Tesla.Env{body: %{"error" => code} = body} = env}, _auth)
+  defp handle_response({:ok, %Tesla.Env{body: %{"error" => code}} = env}, _auth)
        when code in @invalid_token_errors,
-       do: error(:invalid_tokens, oauth_message(code, body), env)
+       do: error(:invalid_tokens, code, env)
 
   defp handle_response({:ok, %Tesla.Env{status: status} = env}, _auth) when status in 300..399,
     do: redirect_error(env)
 
-  defp handle_response({:ok, %Tesla.Env{body: %{"error" => code} = body} = env}, _auth)
-       when is_binary(code),
-       do: error(:token_refresh, oauth_message(code, body), env)
+  defp handle_response({:ok, %Tesla.Env{body: %{"error" => code}} = env}, _auth)
+       when code in @oauth_errors,
+       do: error(:token_refresh, code, env)
 
   defp handle_response({:ok, %Tesla.Env{status: 200} = env}, _auth),
     do: error(:token_refresh, "invalid token response", env)
@@ -76,11 +72,6 @@ defmodule TeslaApi.Auth.Refresh do
   defp error(reason, message, env) do
     {:error, Error.redacted(%Error{reason: reason, message: message, env: env})}
   end
-
-  defp oauth_message(code, %{"error_description" => description}) when is_binary(description),
-    do: "#{code}: #{description}"
-
-  defp oauth_message(code, _body), do: code
 
   # The target goes without userinfo, query and fragment, which can carry
   # credentials, into the message and, as the error gets logged, into its
@@ -103,7 +94,7 @@ defmodule TeslaApi.Auth.Refresh do
     end
   end
 
-  defp transport_message(reason) when is_exception(reason), do: Exception.message(reason)
+  defp transport_message(%Mint.TransportError{reason: reason}), do: transport_message(reason)
   defp transport_message(reason) when is_atom(reason), do: Atom.to_string(reason)
-  defp transport_message(reason), do: inspect(reason)
+  defp transport_message(_reason), do: "transport error"
 end

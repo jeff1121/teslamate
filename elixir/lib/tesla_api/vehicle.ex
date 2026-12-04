@@ -25,40 +25,18 @@ defmodule TeslaApi.Vehicle do
             vehicle_state: nil
 
   def list(%Auth{} = auth) do
-    endpoint_url =
-      case Auth.region(auth) do
-        :chinese -> System.get_env("TESLA_API_HOST", "https://owner-api.vn.cloud.tesla.cn")
-        _global -> System.get_env("TESLA_API_HOST", "https://owner-api.teslamotors.com")
-      end
-
-    TeslaApi.get(endpoint_url <> "/api/1/products",
-      opts: [access_token: auth.token]
-    )
+    TeslaApi.get("/api/1/products", opts: [access_token: auth.token])
     |> handle_response(transform: &list_result/1)
   end
 
   def get(%Auth{} = auth, id) do
-    endpoint_url =
-      case Auth.region(auth) do
-        :chinese -> System.get_env("TESLA_API_HOST", "https://owner-api.vn.cloud.tesla.cn")
-        _global -> System.get_env("TESLA_API_HOST", "https://owner-api.teslamotors.com")
-      end
-
-    TeslaApi.get(endpoint_url <> "/api/1/vehicles/#{id}",
-      opts: [access_token: auth.token]
-    )
+    TeslaApi.get("/api/1/vehicles/#{id}", opts: [access_token: auth.token])
     |> handle_response(transform: &result/1)
   end
 
   def get_with_state(%Auth{} = auth, id) do
-    endpoint_url =
-      case Auth.region(auth) do
-        :chinese -> System.get_env("TESLA_API_HOST", "https://owner-api.vn.cloud.tesla.cn")
-        _global -> System.get_env("TESLA_API_HOST", "https://owner-api.teslamotors.com")
-      end
-
     TeslaApi.get(
-      endpoint_url <> "/api/1/vehicles/#{id}/vehicle_data",
+      "/api/1/vehicles/#{id}/vehicle_data",
       query: [
         endpoints:
           "charge_state;climate_state;closures_state;drive_state;gui_settings;location_data;vehicle_config;vehicle_state;vehicle_data_combo"
@@ -104,16 +82,16 @@ defmodule TeslaApi.Vehicle do
         {:ok, transform.(res)}
 
       %Tesla.Env{status: 401} = env ->
-        {:error, %Error{reason: :unauthorized, env: env}}
+        error(:unauthorized, env)
 
       %Tesla.Env{status: 404, body: %{"error" => "not_found"}} = env ->
-        {:error, %Error{reason: :vehicle_not_found, env: env}}
+        error(:vehicle_not_found, env)
 
       %Tesla.Env{status: 405, body: %{"error" => "vehicle is currently in service"}} = env ->
-        {:error, %Error{reason: :vehicle_in_service, env: env}}
+        error(:vehicle_in_service, env)
 
       %Tesla.Env{status: 408, body: %{"error" => "vehicle unavailable:" <> _}} = env ->
-        {:error, %Error{reason: :vehicle_unavailable, env: env}}
+        error(:vehicle_unavailable, env)
 
       %Tesla.Env{status: 429, headers: headers} ->
         retry_after =
@@ -133,13 +111,10 @@ defmodule TeslaApi.Vehicle do
         {:error, %Error{reason: :too_many_request, message: 900}}
 
       %Tesla.Env{status: 504} = env ->
-        {:error, %Error{reason: :timeout, env: env}}
+        error(:timeout, env)
 
-      %Tesla.Env{status: status, body: %{"error" => msg}} = env when status >= 500 ->
-        {:error, %Error{reason: :unknown, message: msg, env: env}}
-
-      %Tesla.Env{body: body} = env ->
-        {:error, %Error{reason: :unknown, message: inspect(body), env: env}}
+      %Tesla.Env{} = env ->
+        error(:unknown, env)
     end
   end
 
@@ -147,7 +122,11 @@ defmodule TeslaApi.Vehicle do
     {:error, %Error{reason: reason}}
   end
 
-  defp handle_response({:error, reason}, _opts) do
-    {:error, %Error{reason: :unknown, message: reason}}
+  defp handle_response({:error, _reason}, _opts) do
+    {:error, %Error{reason: :unknown}}
+  end
+
+  defp error(reason, env) do
+    {:error, Error.redacted(%Error{reason: reason, env: env})}
   end
 end

@@ -109,6 +109,8 @@ defmodule Util do
   end
 end
 
+config :teslamate, TeslaApi.Config, TeslaApi.Config.load!()
+
 config :teslamate,
   default_geofence: System.get_env("DEFAULT_GEOFENCE")
 
