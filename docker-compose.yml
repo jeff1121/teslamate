@@ -10,7 +10,7 @@ x-common-config: &common-config
       max-size: "10224m"
       max-file: "30"
 
-# 只有網頁服務加入反向代理網路，資料庫與 MQTT 留在專用網路。
+# 需要反向代理的服務才加入 public-web；資料庫與 MQTT 留在專用網路。
 x-web-networks: &web-networks
   - teslamate
   - public-web
@@ -33,8 +33,6 @@ volumes:
   teslamate-grafana-data:
   mosquitto-conf:
   mosquitto-data:
-
-
 
 services:
   teslamate:
@@ -81,6 +79,19 @@ services:
       - mosquitto-conf:/mosquitto/config
       - mosquitto-data:/mosquitto/data
 
+  # 正式組態只由 ACL 覆寫檔掛載；單開 profile 時映像會因缺少組態而停止。
+  fleet-telemetry:
+    <<: *common-config
+    image: docker.io/tesla/fleet-telemetry:v0.10.2@sha256:d9897fb8bc2842caba8606cc4b46da0365667eb96954b48879fab1a6c705a2ef
+    profiles: ["telemetry"]
+    networks: *web-networks
+    depends_on:
+      - mosquitto
+    expose:
+      - "8443"
+    cap_drop:
+      - ALL
+
   database:
     <<: *common-config
     image: "${POSTGRES_IMAGE:-docker.io/library/postgres:19-trixie}"
@@ -90,4 +101,3 @@ services:
       POSTGRES_DB: "${TM_DB_NAME:-teslamate}"
     volumes:
       - teslamate-db:/var/lib/postgresql
-

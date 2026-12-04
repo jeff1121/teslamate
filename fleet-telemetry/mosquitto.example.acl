@@ -1,0 +1,11 @@
+# 三個用途各用獨立帳號；未列出的主題不開放。
+user fleet-telemetry
+topic write telemetry/#
+
+user teslamate-telemetry
+topic read telemetry/#
+
+user teslamate-publisher
+topic write teslamate/#
+# 保留既有的 Home Assistant 自動探索發布。
+topic write homeassistant/#

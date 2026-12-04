@@ -1,0 +1,38 @@
+# 正式遙測掛載與 Mosquitto 認證同時套用；單開 profile 不會載入正式組態。
+services:
+  fleet-telemetry:
+    volumes:
+      - type: bind
+        source: ./fleet-telemetry/local/config.json
+        target: /etc/fleet-telemetry/config.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./fleet-telemetry/local/tls
+        target: /etc/fleet-telemetry/tls
+        read_only: true
+        bind:
+          create_host_path: false
+
+  mosquitto:
+    command: ["mosquitto", "-c", "/etc/mosquitto-auth/mosquitto.conf"]
+    volumes:
+      - type: bind
+        source: ./fleet-telemetry/local/mosquitto
+        target: /etc/mosquitto-auth
+        read_only: true
+        bind:
+          create_host_path: false
+
+  teslamate:
+    environment:
+      DISABLE_MQTT: "${DISABLE_MQTT:-false}"
+      MQTT_USERNAME: "teslamate-publisher"
+      MQTT_PASSWORD: "${MQTT_PASSWORD:-}"
+      FLEET_TELEMETRY_ENABLED: "${FLEET_TELEMETRY_ENABLED:-false}"
+      FLEET_TELEMETRY_MQTT_HOST: "mosquitto"
+      FLEET_TELEMETRY_MQTT_PORT: "1883"
+      FLEET_TELEMETRY_MQTT_USERNAME: "teslamate-telemetry"
+      FLEET_TELEMETRY_MQTT_PASSWORD: "${FLEET_TELEMETRY_MQTT_PASSWORD:-}"
+      FLEET_TELEMETRY_TOPIC_BASE: "telemetry"

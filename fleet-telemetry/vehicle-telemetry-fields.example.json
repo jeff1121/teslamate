@@ -1,0 +1,23 @@
+{
+  "vins": ["<VEHICLE_VIN>"],
+  "config": {
+    "hostname": "telemetry.example.com",
+    "port": 443,
+    "ca": "<SERVER_CA_CHAIN_PEM>",
+    "fields": {
+      "Location": { "interval_seconds": 5 },
+      "GpsHeading": { "interval_seconds": 5 },
+      "VehicleSpeed": { "interval_seconds": 5 },
+      "Gear": { "interval_seconds": 1 },
+      "Odometer": { "interval_seconds": 30 },
+      "Soc": { "interval_seconds": 30 },
+      "RatedRange": { "interval_seconds": 60 },
+      "IdealBatteryRange": { "interval_seconds": 60 },
+      "EstBatteryRange": { "interval_seconds": 60 },
+      "PackVoltage": { "interval_seconds": 5 },
+      "PackCurrent": { "interval_seconds": 5 },
+      "ACChargingPower": { "interval_seconds": 15 },
+      "DCChargingPower": { "interval_seconds": 15 }
+    }
+  }
+}
