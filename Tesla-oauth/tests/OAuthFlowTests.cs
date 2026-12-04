@@ -28,6 +28,7 @@ public sealed class OAuthFlowTests
     private const string Callback = Origin + "/oauth/callback";
     private const string BaseScopes = "openid offline_access vehicle_device_data";
     private const string DefaultScopes = "openid offline_access vehicle_device_data vehicle_location";
+    private const string JwtWithLocation = """{"scp":["openid","offline_access","vehicle_device_data","vehicle_location"]}""";
 
     [Fact]
     public async Task 首頁金鑰及防偽驗證不可略過()
@@ -96,7 +97,9 @@ public sealed class OAuthFlowTests
         Assert.True(result.Headers.CacheControl?.NoStore);
         Assert.Equal("no-referrer", Assert.Single(result.Headers.GetValues("Referrer-Policy")));
         var html = await result.Content.ReadAsStringAsync();
+        Assert.Contains("目前設定的區域（換碼請求的 Audience）", html);
         Assert.Contains($"{expectedRegion}（{expectedAudience}）", WebUtility.HtmlDecode(html));
+        Assert.Contains("已核准的權限範圍", html);
         Assert.Contains(approvedScopes, html);
         Assert.Contains("3600 秒", WebUtility.HtmlDecode(html));
         Assert.Contains("fixture-access&lt;&amp;", html);
@@ -150,17 +153,25 @@ public sealed class OAuthFlowTests
     }
 
     [Theory]
-    [InlineData("""{"scp":["openid","offline_access","vehicle_device_data","vehicle_location"]}""", true)]
-    [InlineData("""{"scp":"openid offline_access vehicle_device_data vehicle_location"}""", true)]
-    [InlineData("""{"scp":["vehicle_location"]}""", false)]
-    [InlineData("""{"scp":["vehicle_device_data","vehicle_location",true]}""", false)]
-    public async Task 回應不含_scope_時查驗存取權杖的_scp(string claims, bool accepted)
+    [InlineData(JwtWithLocation, null, true, true)]
+    [InlineData("""{"scp":"openid offline_access vehicle_device_data vehicle_location"}""", null, true, true)]
+    [InlineData("""{"scp":["vehicle_location"]}""", null, true, false)]
+    [InlineData("""{"scp":["vehicle_device_data","vehicle_location",true]}""", null, true, false)]
+    [InlineData("""{"scp":["vehicle_device_data"]}""", null, false, true)]
+    [InlineData(JwtWithLocation, "null", true, true)]
+    [InlineData("""{"scp":["vehicle_device_data"]}""", "null", true, false)]
+    [InlineData(JwtWithLocation, "42", true, false)]
+    [InlineData(JwtWithLocation, "\"vehicle_device_data\"", true, false)]
+    public async Task 只有未提供頂層_scope_時才查驗存取權杖的_scp(string claims, string? scopeJson,
+        bool includeLocation, bool accepted)
     {
         var payload = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(claims));
         var token = $"eyJhbGciOiJSUzI1NiJ9.{payload}.Zml4dHVyZS1zaWduYXR1cmU";
-        await using var server = new Site(grantedScopes: null, accessToken: token);
+        await using var server = new Site(includeLocation: includeLocation, grantedScopes: null, accessToken: token,
+            scopeJson: scopeJson);
         using var browser = server.NewBrowser();
-        using var callback = await browser.GetAsync(CallbackUrl(await BeginAsync(browser)));
+        var state = await BeginAsync(browser, includeLocation ? DefaultScopes : BaseScopes);
+        using var callback = await browser.GetAsync(CallbackUrl(state));
         Assert.Equal(HttpStatusCode.SeeOther, callback.StatusCode);
         using var result = await browser.GetAsync("/result");
         Assert.Equal(accepted ? HttpStatusCode.OK : HttpStatusCode.Gone, result.StatusCode);
@@ -315,10 +326,11 @@ public sealed class OAuthFlowTests
     }
 
     private sealed class Site(HttpStatusCode responseStatus = HttpStatusCode.OK, bool? includeLocation = null,
-        string? grantedScopes = DefaultScopes, string accessToken = AccessToken, string? region = null) : WebApplicationFactory<Program>
+        string? grantedScopes = DefaultScopes, string accessToken = AccessToken, string? region = null,
+        string? scopeJson = null) : WebApplicationFactory<Program>
     {
         public FakeClock Clock { get; } = new();
-        public FakeExchange Exchange { get; } = new(responseStatus, grantedScopes, accessToken);
+        public FakeExchange Exchange { get; } = new(responseStatus, grantedScopes, accessToken, scopeJson);
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -359,7 +371,8 @@ public sealed class OAuthFlowTests
         public void Advance(TimeSpan duration) => _now = _now.Add(duration);
     }
 
-    private sealed class FakeExchange(HttpStatusCode responseStatus, string? grantedScopes, string accessToken) : HttpMessageHandler
+    private sealed class FakeExchange(HttpStatusCode responseStatus, string? grantedScopes, string accessToken,
+        string? scopeJson) : HttpMessageHandler
     {
         public ConcurrentQueue<(string Uri, string? MediaType, string Body)> Requests { get; } = new();
 
@@ -372,7 +385,15 @@ public sealed class OAuthFlowTests
                 ["refresh_token"] = RefreshToken,
                 ["expires_in"] = 3600,
             };
-            if (grantedScopes is not null) body["scope"] = grantedScopes;
+            if (scopeJson is not null)
+            {
+                using var json = JsonDocument.Parse(scopeJson);
+                body["scope"] = json.RootElement.Clone();
+            }
+            else if (grantedScopes is not null)
+            {
+                body["scope"] = grantedScopes;
+            }
             return JsonSerializer.Serialize(body);
         }
 

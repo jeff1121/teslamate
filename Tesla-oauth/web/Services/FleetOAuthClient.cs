@@ -79,12 +79,12 @@ public sealed class FleetOAuthClient(HttpClient client, FleetOptions settings)
 
     private static string[] ReadGrantedScopes(JsonElement response, string accessToken)
     {
-        if (response.TryGetProperty("scope", out var scope))
+        if (response.TryGetProperty("scope", out var scope) && scope.ValueKind != JsonValueKind.Null)
         {
             return scope.ValueKind == JsonValueKind.String ? SplitScopes(scope) : [];
         }
 
-        // Tesla 未送出 scope 時，讀取由固定 HTTPS 端點直接核發的權杖內的 scp。
+        // scope 缺漏或為 null 時，只讀取固定 HTTPS 端點直接核發的權杖內的 scp。
         var parts = accessToken.Split('.', 4);
         if (parts.Length != 3 || parts.Any(string.IsNullOrEmpty)) return [];
         using var jwt = JsonDocument.Parse(WebEncoders.Base64UrlDecode(parts[1]));
