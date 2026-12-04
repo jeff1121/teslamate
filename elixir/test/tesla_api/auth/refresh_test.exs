@@ -4,14 +4,24 @@ defmodule TeslaApi.Auth.RefreshTest do
   import ExUnit.CaptureLog
   import Mock
 
-  alias TeslaApi.{Auth, Error}
+  alias TeslaApi.{Auth, Config, Error}
 
   @auth %Auth{token: "qts-access-token", refresh_token: "refresh-token"}
+
+  setup do
+    config = Application.fetch_env!(:teslamate, Config)
+    configure_fleet(%{"TESLA_FLEET_CLIENT_ID" => "fleet-client-id"})
+    on_exit(fn -> Application.put_env(:teslamate, Config, config) end)
+  end
+
+  defp configure_fleet(env) do
+    Application.put_env(:teslamate, Config, Config.load!(&Map.get(env, &1)))
+  end
 
   defp adapter_mock(pid, response) do
     {Tesla.Adapter.Finch, [],
      call: fn %Tesla.Env{} = env, _opts ->
-       send(pid, :request)
+       send(pid, {:request, env})
 
        case response do
          {:error, _reason} = error -> error
@@ -70,7 +80,7 @@ defmodule TeslaApi.Auth.RefreshTest do
       assert {{:error, %Error{reason: :invalid_tokens} = error}, _} =
                refresh(status: 401, body: body)
 
-      assert error.message == "login_required: The refresh_token is invalid."
+      assert error.message == "login_required"
     end
 
     test "invalid_grant" do
@@ -84,8 +94,7 @@ defmodule TeslaApi.Auth.RefreshTest do
       body = %{"error" => "invalid_client", "error_description" => "Unknown client."}
 
       for status <- [401, 200] do
-        assert {{:error,
-                 %Error{reason: :token_refresh, message: "invalid_client: Unknown client."}}, _} =
+        assert {{:error, %Error{reason: :token_refresh, message: "invalid_client"}}, _} =
                  refresh(status: status, body: body)
       end
     end
@@ -96,25 +105,24 @@ defmodule TeslaApi.Auth.RefreshTest do
       assert {{:error, %Error{reason: :token_refresh}}, _} =
                refresh(status: 302, headers: [{"location", "https://example.com/token"}])
 
-      assert_received :request
-      refute_received :request
+      assert_received {:request, _}
+      refute_received {:request, _}
     end
 
-    test "a redirect target loses userinfo, query and fragment in message and header" do
-      location = "https://user:secret@example.com/token?refresh_token=secret#secret"
+    test "重導 URL 的任意路徑、帳密、查詢參數和片段不進入錯誤或日誌" do
+      locations = [
+        "https://user:marker@example.com/arbitrary-marker?refresh_token=marker#marker",
+        "/arbitrary-marker"
+      ]
 
-      assert {{:error, %Error{message: "redirected to https://example.com/token"} = error}, _} =
-               refresh(status: 302, headers: [{"location", location}])
+      for location <- locations do
+        assert {{:error, %Error{reason: :token_refresh, message: "HTTP 302"} = error}, log} =
+                 refresh(status: 302, headers: [{"location", location}])
 
-      assert Tesla.get_headers(error.env, "location") == ["https://example.com/token"]
-    end
-
-    test "a relative redirect names the resolved target" do
-      assert {{:error, %Error{message: message}}, _} =
-               refresh(status: 301, headers: [{"location", "/moved"}])
-
-      # The base is the auth host, which the environment may override.
-      assert message =~ ~r"^redirected to https?://[^/]+/moved$"
+        assert Tesla.get_headers(error.env, "location") == ["[redacted]"]
+        refute inspect(error) =~ "marker"
+        refute log =~ "marker"
+      end
     end
 
     test "a redirect without a location names the status" do
@@ -155,21 +163,38 @@ defmodule TeslaApi.Auth.RefreshTest do
     end
   end
 
-  test "keeps the userinfo of the auth host out of the log and the error" do
-    previous = System.get_env("TESLA_AUTH_HOST")
-    System.put_env("TESLA_AUTH_HOST", "https://user:secret@auth.example")
+  test "刷新請求使用設定的認證主機、權杖路徑及 Client ID" do
+    configure_fleet(%{
+      "TESLA_AUTH_HOST" => "https://auth.example",
+      "TESLA_AUTH_PATH" => "/custom/oauth/",
+      "TESLA_FLEET_CLIENT_ID" => "configured-client"
+    })
 
-    on_exit(fn ->
-      if previous,
-        do: System.put_env("TESLA_AUTH_HOST", previous),
-        else: System.delete_env("TESLA_AUTH_HOST")
-    end)
+    assert {{:ok, %Auth{}}, _log} =
+             refresh(status: 200, body: %{"access_token" => "access", "expires_in" => 60})
 
-    assert {{:error, %Error{env: env}}, log} = refresh(status: 503, body: "")
+    assert_received {:request, %Tesla.Env{url: "https://auth.example/custom/oauth/token"} = env}
+    assert Jason.decode!(env.body)["client_id"] == "configured-client"
+  end
 
-    refute log =~ "secret"
-    assert log =~ "POST https://[redacted]@auth.example"
-    assert env.url =~ "https://[redacted]@auth.example"
+  test "缺少 Client ID 時拒絕刷新，不向上游傳送權杖" do
+    configure_fleet(%{})
+
+    assert {{:error, %Error{reason: :missing_client_id, message: "TESLA_FLEET_CLIENT_ID"}}, _log} =
+             refresh(status: 503, body: "")
+
+    refute_received {:request, _}
+  end
+
+  test "上游錯誤即使回傳憑證，也不出現在錯誤內容與日誌" do
+    body = %{"error" => "invalid_grant", "error_description" => "refresh-token"}
+
+    assert {{:error, %Error{reason: :invalid_tokens, env: env} = error}, log} =
+             refresh(status: 400, body: body)
+
+    refute inspect(env) =~ "refresh-token"
+    refute inspect(error) =~ "refresh-token"
+    refute log =~ "refresh-token"
   end
 
   # The logger sits next to the adapter, after the JSON middleware, so a body

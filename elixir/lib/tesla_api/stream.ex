@@ -3,7 +3,6 @@ defmodule TeslaApi.Stream do
 
   require Logger
   alias TeslaApi.Auth
-  alias TeslaApi.Middleware.FleetAuth
   alias __MODULE__.Data
 
   defmodule State do
@@ -91,7 +90,7 @@ defmodule TeslaApi.Stream do
 
     connect_message = %{
       msg_type: "data:subscribe_oauth",
-      token: FleetAuth.token() || access_token,
+      token: access_token,
       value: Enum.join(@columns, ","),
       tag: "#{vid}"
     }
