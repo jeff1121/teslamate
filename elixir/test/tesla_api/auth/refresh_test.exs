@@ -109,21 +109,20 @@ defmodule TeslaApi.Auth.RefreshTest do
       refute_received {:request, _}
     end
 
-    test "a redirect target loses userinfo, query and fragment in message and header" do
-      location = "https://user:secret@example.com/token?refresh_token=secret#secret"
+    test "重導 URL 的任意路徑、帳密、查詢參數和片段不進入錯誤或日誌" do
+      locations = [
+        "https://user:marker@example.com/arbitrary-marker?refresh_token=marker#marker",
+        "/arbitrary-marker"
+      ]
 
-      assert {{:error, %Error{message: "redirected to https://example.com/token"} = error}, _} =
-               refresh(status: 302, headers: [{"location", location}])
+      for location <- locations do
+        assert {{:error, %Error{reason: :token_refresh, message: "HTTP 302"} = error}, log} =
+                 refresh(status: 302, headers: [{"location", location}])
 
-      assert Tesla.get_headers(error.env, "location") == ["https://example.com/token"]
-    end
-
-    test "a relative redirect names the resolved target" do
-      assert {{:error, %Error{message: message}}, _} =
-               refresh(status: 301, headers: [{"location", "/moved"}])
-
-      # The base is the auth host, which the environment may override.
-      assert message =~ ~r"^redirected to https?://[^/]+/moved$"
+        assert Tesla.get_headers(error.env, "location") == ["[redacted]"]
+        refute inspect(error) =~ "marker"
+        refute log =~ "marker"
+      end
     end
 
     test "a redirect without a location names the status" do
@@ -181,7 +180,9 @@ defmodule TeslaApi.Auth.RefreshTest do
   test "缺少 Client ID 時拒絕刷新，不向上游傳送權杖" do
     configure_fleet(%{})
 
-    assert {{:error, %Error{reason: :missing_client_id}}, _log} = refresh(status: 503, body: "")
+    assert {{:error, %Error{reason: :missing_client_id, message: "TESLA_FLEET_CLIENT_ID"}}, _log} =
+             refresh(status: 503, body: "")
+
     refute_received {:request, _}
   end
 

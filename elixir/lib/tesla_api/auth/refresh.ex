@@ -10,7 +10,7 @@ defmodule TeslaApi.Auth.Refresh do
   def refresh(%Auth{} = auth) do
     case Config.client_id() do
       nil ->
-        error(:missing_client_id, "請設定 TESLA_FLEET_CLIENT_ID。", nil)
+        error(:missing_client_id, "TESLA_FLEET_CLIENT_ID", nil)
 
       client_id ->
         data = %{
@@ -46,12 +46,13 @@ defmodule TeslaApi.Auth.Refresh do
      }}
   end
 
+  # 不跟隨重導，也不將上游提供的目的網址帶入錯誤訊息。
+  defp handle_response({:ok, %Tesla.Env{status: status} = env}, _auth) when status in 300..399,
+    do: error(:token_refresh, "HTTP #{status}", env)
+
   defp handle_response({:ok, %Tesla.Env{body: %{"error" => code}} = env}, _auth)
        when code in @invalid_token_errors,
        do: error(:invalid_tokens, code, env)
-
-  defp handle_response({:ok, %Tesla.Env{status: status} = env}, _auth) when status in 300..399,
-    do: redirect_error(env)
 
   defp handle_response({:ok, %Tesla.Env{body: %{"error" => code}} = env}, _auth)
        when code in @oauth_errors,
@@ -71,27 +72,6 @@ defmodule TeslaApi.Auth.Refresh do
 
   defp error(reason, message, env) do
     {:error, Error.redacted(%Error{reason: reason, message: message, env: env})}
-  end
-
-  # The target goes without userinfo, query and fragment, which can carry
-  # credentials, into the message and, as the error gets logged, into its
-  # location header.
-  defp redirect_error(%Tesla.Env{} = env) do
-    case Tesla.get_header(env, "location") do
-      nil ->
-        error(:token_refresh, "HTTP #{env.status}", env)
-
-      location ->
-        %URI{} = uri = URI.merge(env.url, location)
-        target = URI.to_string(%URI{uri | userinfo: nil, query: nil, fragment: nil})
-
-        env =
-          env
-          |> Tesla.delete_header("location")
-          |> Tesla.put_header("location", target)
-
-        error(:token_refresh, "redirected to #{target}", env)
-    end
   end
 
   defp transport_message(%Mint.TransportError{reason: reason}), do: transport_message(reason)

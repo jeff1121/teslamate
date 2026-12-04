@@ -3,7 +3,7 @@ defmodule TeslaApi.Error do
 
   @redacted "[redacted]"
   @sensitive_keys ~w(access_token refresh_token token authorization client_secret password)
-  @sensitive_headers ~w(authorization proxy-authorization cookie set-cookie)
+  @sensitive_headers ~w(authorization proxy-authorization cookie set-cookie location)
 
   @impl true
   def message(%__MODULE__{message: message}) when is_binary(message), do: message
@@ -59,11 +59,7 @@ defmodule TeslaApi.Error do
   defp redact_headers(headers) when is_list(headers) do
     Enum.map(headers, fn
       {key, value} when is_binary(key) ->
-        case String.downcase(key) do
-          "location" -> {key, redact_url(value)}
-          key_lower when key_lower in @sensitive_headers -> {key, @redacted}
-          _ -> {key, value}
-        end
+        if String.downcase(key) in @sensitive_headers, do: {key, @redacted}, else: {key, value}
 
       other ->
         other

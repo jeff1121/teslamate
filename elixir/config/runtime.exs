@@ -109,8 +109,6 @@ defmodule Util do
   end
 end
 
-config :teslamate, TeslaApi.Config, TeslaApi.Config.load!()
-
 config :teslamate,
   default_geofence: System.get_env("DEFAULT_GEOFENCE")
 
@@ -188,9 +186,25 @@ config :teslamate, TeslaMateWeb.Endpoint,
   live_view: [signing_salt: System.get_env("SIGNING_SALT", Util.random_string(8))],
   check_origin: System.get_env("CHECK_ORIGIN", "false") |> Util.parse_check_origin!()
 
-if System.get_env("DISABLE_MQTT") != "true" or config_env() == :test do
+mqtt_enabled? = System.get_env("DISABLE_MQTT") != "true" or config_env() == :test
+
+mqtt_host =
+  if config_env() == :prod and not mqtt_enabled? do
+    System.get_env("MQTT_HOST")
+  else
+    Util.fetch_env!("MQTT_HOST", all: "localhost")
+  end
+
+config :teslamate,
+       TeslaApi.Config,
+       TeslaApi.Config.load!(fn
+         "MQTT_HOST" -> mqtt_host
+         key -> System.get_env(key)
+       end)
+
+if mqtt_enabled? do
   config :teslamate, :mqtt,
-    host: Util.fetch_env!("MQTT_HOST", all: "localhost"),
+    host: mqtt_host,
     port: System.get_env("MQTT_PORT") |> Util.to_integer(),
     username: System.get_env("MQTT_USERNAME"),
     password: System.get_env("MQTT_PASSWORD"),

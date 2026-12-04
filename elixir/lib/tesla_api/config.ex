@@ -28,7 +28,7 @@ defmodule TeslaApi.Config do
         :error -> raise ArgumentError, "TESLA_FLEET_REGION 必須是 na、eu 或 cn。"
       end
 
-    if get_env.("TOKEN") do
+    if setting(get_env, "TOKEN") do
       Logger.warning("TOKEN 已不再受支援，系統會忽略此設定。")
     end
 

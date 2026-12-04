@@ -81,6 +81,23 @@ defmodule TeslaApi.ConfigTest do
     refute log =~ "old-proxy-marker"
   end
 
+  test "空白的 TOKEN 不輸出棄用警示" do
+    for value <- ["", "  "] do
+      refute capture_log(fn -> load(%{"TOKEN" => value}) end) =~ "TOKEN"
+    end
+  end
+
+  test "停用對外發布不影響遙測沿用 MQTT_HOST" do
+    config =
+      load(%{
+        "FLEET_TELEMETRY_ENABLED" => "true",
+        "DISABLE_MQTT" => "true",
+        "MQTT_HOST" => "mosquitto"
+      })
+
+    assert %{enabled: true, host: "mosquitto"} = config.telemetry
+  end
+
   test "預設關閉遙測且沿用 MQTT 主機，不沿用一般 MQTT 帳密" do
     config = load(%{"MQTT_HOST" => "mosquitto", "MQTT_PASSWORD" => "general-mqtt-marker"})
 
