@@ -6,7 +6,6 @@ defmodule TeslaApi.User do
   alias TeslaApi.{Auth, Config, Error}
 
   @default_retry_after 300
-  @known_regions ~w(na eu cn)
 
   @type region :: %{region: String.t(), fleet_api_base_url: String.t()}
 
@@ -26,28 +25,26 @@ defmodule TeslaApi.User do
   @doc """
   確認帳號所在的區域與設定的區域（預設 `TESLA_FLEET_REGION`）一致。
 
-  區域不符時回傳 `:region_mismatch`，訊息說明兩邊的區域；上游回傳的區域只有在
-  是已知的 `na`／`eu`／`cn` 時才會寫進訊息。查詢本身失敗時原樣回傳該錯誤，
-  不視為通過：無法確認就不放行。
+  區域不符時回傳 `:incorrect_region`，訊息是穩定的代碼 `region_mismatch`，
+  不含上游回傳的區域或任何語系的文字；畫面上的文案由 UI 依 `reason` 翻譯。
+  兩邊都先去掉前後空白並轉小寫再比對，已知的官方地區代碼（`na`／`eu`／`cn`）
+  因此不受大小寫影響；不認得的區域一律視為不符。
+
+  查詢本身失敗時原樣回傳該錯誤，不視為通過：無法確認就不放行。
   """
   @spec verify_region(Auth.t(), String.t()) :: :ok | {:error, %Error{}}
   def verify_region(%Auth{} = auth, expected \\ Config.region()) do
     with {:ok, %{region: region}} <- region(auth) do
-      if String.downcase(region) == expected do
+      if normalize_region(region) == normalize_region(expected) do
         :ok
       else
-        {:error, %Error{reason: :region_mismatch, message: mismatch_message(region, expected)}}
+        {:error, %Error{reason: :incorrect_region, message: "region_mismatch"}}
       end
     end
   end
 
-  defp mismatch_message(region, expected) do
-    actual = String.downcase(region)
-    actual = if actual in @known_regions, do: actual, else: "未知區域"
-
-    "帳號所屬區域（#{actual}）與設定的 TESLA_FLEET_REGION（#{expected}）不符，" <>
-      "請調整 TESLA_FLEET_REGION 後，以對應區域的權杖重新登入。"
-  end
+  defp normalize_region(region) when is_binary(region),
+    do: region |> String.trim() |> String.downcase()
 
   defp handle_response(
          {:ok,

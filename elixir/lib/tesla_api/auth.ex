@@ -104,11 +104,33 @@ defmodule TeslaApi.Auth do
   end
 
   @doc """
-  檢查貼入的權杖是 Fleet 權杖：合法的 JWT、含 `vehicle_device_data`，
+  取得設定的 Client ID（`TESLA_FLEET_CLIENT_ID`）。
+
+  沒有設定時回傳 `:missing_client_id`，訊息只是設定鍵。登入與刷新都先經過這裡：
+  沒有 Client ID 就不可能刷新，也就不該對貼入的權杖做任何處理或送出任何請求。
+  """
+  @spec fetch_client_id() :: {:ok, String.t()} | {:error, %Error{}}
+  def fetch_client_id do
+    case Config.client_id() do
+      client_id when is_binary(client_id) and client_id != "" -> {:ok, client_id}
+      _ -> invalid(:missing_client_id, "TESLA_FLEET_CLIENT_ID")
+    end
+  end
+
+  @doc """
+  檢查權杖是 Fleet 權杖：合法的 JWT、含 `vehicle_device_data`，
   且 `aud` 列有 `region`（預設為設定的區域）的 Fleet API。
 
-  成功時回傳填好推導欄位的 `t:t/0`。錯誤的 `reason` 為 `:invalid_jwt`、
-  `:missing_scope` 或 `:audience_mismatch`，訊息不含權杖內容。
+  成功時回傳填好推導欄位的 `t:t/0`。
+
+  對外的 `reason` 是穩定的代碼，與 UI 的語系無關：
+
+    * `:invalid_tokens`：不是格式正確的 JWT
+    * `:missing_required_scope`：缺少 `vehicle_device_data`
+    * `:incorrect_region`：`aud` 沒有設定區域的 Fleet API
+
+  `message` 是更細的內部原因（`invalid_jwt`、`missing_scope`、`audience_mismatch`），
+  只有英文代碼，不含權杖、claims 或任何語系的文字；畫面上的文案由 UI 依 `reason` 翻譯。
   只檢查內容，不代表權杖有效；見模組說明。
   """
   @spec validate_fleet_token(t, String.t()) :: {:ok, t} | {:error, %Error{}}
@@ -119,7 +141,7 @@ defmodule TeslaApi.Auth do
          :ok <- check_audience(auth, region) do
       {:ok, auth}
     else
-      {:error, :invalid_jwt} -> invalid(:invalid_jwt, "權杖不是有效的 Fleet JWT")
+      {:error, :invalid_jwt} -> invalid(:invalid_tokens, "invalid_jwt")
       {:error, %Error{}} = error -> error
     end
   end
@@ -138,7 +160,7 @@ defmodule TeslaApi.Auth do
     if @vehicle_scope in scopes do
       :ok
     else
-      invalid(:missing_scope, "權杖缺少 #{@vehicle_scope} 權限")
+      invalid(:missing_required_scope, "missing_scope")
     end
   end
 
@@ -148,7 +170,7 @@ defmodule TeslaApi.Auth do
     if expected && expected in Enum.map(audience, &normalize_audience/1) do
       :ok
     else
-      invalid(:audience_mismatch, "權杖的 aud 不包含設定區域（#{region}）的 Fleet API")
+      invalid(:incorrect_region, "audience_mismatch")
     end
   end
 

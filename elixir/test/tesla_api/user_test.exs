@@ -170,24 +170,27 @@ defmodule TeslaApi.UserTest do
       assert {:ok, _log} = verify_region(status: 200, body: region_body("na"))
     end
 
-    test "可指定要比對的區域，大小寫不拘" do
+    test "可指定要比對的區域，大小寫與前後空白不拘" do
       assert {:ok, _log} = verify_region([status: 200, body: region_body("EU")], "eu")
+      assert {:ok, _log} = verify_region([status: 200, body: region_body(" NA ")], "na")
+      assert {:ok, _log} = verify_region([status: 200, body: region_body("Cn")], " CN ")
     end
 
-    test "區域不符時以 :region_mismatch 擋下，並說明兩邊的區域" do
-      assert {{:error, %Error{reason: :region_mismatch} = error}, _log} =
+    test "設定的區域大小寫不同時也相容" do
+      assert {:ok, _log} = verify_region([status: 200, body: region_body("na")], "NA")
+    end
+
+    test "區域不符時以 :incorrect_region 擋下，訊息是穩定的代碼" do
+      assert {{:error, %Error{reason: :incorrect_region, message: "region_mismatch"}}, _log} =
                verify_region(status: 200, body: region_body("eu"))
-
-      assert error.message =~ "eu"
-      assert error.message =~ "na"
-      assert error.message =~ "TESLA_FLEET_REGION"
     end
 
-    test "上游回傳未知的區域時，訊息不帶出上游內容" do
-      assert {{:error, %Error{reason: :region_mismatch} = error}, _log} =
+    test "上游回傳未知的區域時，同樣擋下，且錯誤不帶出上游內容" do
+      assert {{:error, %Error{reason: :incorrect_region} = error}, _log} =
                verify_region(status: 200, body: region_body("secret-upstream-region"))
 
       refute inspect(error) =~ "secret-upstream-region"
+      assert Exception.message(error) == "region_mismatch"
     end
 
     test "查詢本身失敗時原樣回傳該錯誤，不當成通過" do

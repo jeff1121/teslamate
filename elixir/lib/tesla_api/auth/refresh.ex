@@ -8,11 +8,11 @@ defmodule TeslaApi.Auth.Refresh do
   @oauth_errors ~w(invalid_client invalid_request unauthorized_client unsupported_grant_type invalid_scope server_error temporarily_unavailable)
 
   def refresh(%Auth{} = auth) do
-    case Config.client_id() do
-      nil ->
-        error(:missing_client_id, "TESLA_FLEET_CLIENT_ID", nil)
+    case Auth.fetch_client_id() do
+      {:error, %Error{}} = error ->
+        error
 
-      client_id ->
+      {:ok, client_id} ->
         data = %{
           grant_type: "refresh_token",
           client_id: client_id,

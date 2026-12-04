@@ -30,7 +30,7 @@ defmodule TeslaApi.AuthTest do
       assert {:ok, %Auth{}} = Auth.validate_fleet_token(auth())
 
       configure_region("eu")
-      assert {:error, %Error{reason: :audience_mismatch}} = Auth.validate_fleet_token(auth())
+      assert {:error, %Error{reason: :incorrect_region}} = Auth.validate_fleet_token(auth())
     end
 
     test "scp 是以空白分隔的字串也可以" do
@@ -53,21 +53,19 @@ defmodule TeslaApi.AuthTest do
       assert {:ok, %Auth{}} = Auth.validate_fleet_token(auth(claims), "na")
       assert {:ok, %Auth{}} = Auth.validate_fleet_token(auth(claims), "eu")
 
-      assert {:error, %Error{reason: :audience_mismatch}} =
+      assert {:error, %Error{reason: :incorrect_region}} =
                Auth.validate_fleet_token(auth(claims), "cn")
     end
 
-    test "跨區的 aud 被拒絕，並說明設定區域" do
+    test "跨區的 aud 被拒絕，訊息是穩定的代碼，不帶 claims 或某個語系的文字" do
       claims = %{"aud" => [FleetJWT.eu()], "ou_code" => "EU"}
 
-      assert {:error, %Error{reason: :audience_mismatch, message: message}} =
+      assert {:error, %Error{reason: :incorrect_region, message: "audience_mismatch"}} =
                Auth.validate_fleet_token(auth(claims), "na")
-
-      assert message =~ "na"
     end
 
     test "缺少 aud 被拒絕" do
-      assert {:error, %Error{reason: :audience_mismatch}} =
+      assert {:error, %Error{reason: :incorrect_region}} =
                Auth.validate_fleet_token(auth(%{"aud" => :drop}), "na")
     end
 
@@ -77,26 +75,24 @@ defmodule TeslaApi.AuthTest do
         "scp" => ["openid", "email", "offline_access"]
       }
 
-      assert {:error, %Error{reason: :missing_scope, message: message}} =
+      assert {:error, %Error{reason: :missing_required_scope, message: "missing_scope"}} =
                Auth.validate_fleet_token(auth(claims), "na")
-
-      assert message =~ "vehicle_device_data"
     end
 
     test "沒有 scp 被視為缺少權限" do
-      assert {:error, %Error{reason: :missing_scope}} =
+      assert {:error, %Error{reason: :missing_required_scope}} =
                Auth.validate_fleet_token(auth(%{"scp" => :drop}), "na")
     end
 
     test "不是 JWT 的字串被拒絕" do
       for token <- ["", "not-a-jwt", "a.b", "a.b.c.d", "qts-" <> String.duplicate("x", 40)] do
-        assert {:error, %Error{reason: :invalid_jwt}} =
+        assert {:error, %Error{reason: :invalid_tokens}} =
                  Auth.validate_fleet_token(%Auth{token: token}, "na")
       end
     end
 
     test "沒有權杖被拒絕" do
-      assert {:error, %Error{reason: :invalid_jwt}} =
+      assert {:error, %Error{reason: :invalid_tokens}} =
                Auth.validate_fleet_token(%Auth{token: nil}, "na")
     end
 
@@ -110,7 +106,7 @@ defmodule TeslaApi.AuthTest do
             FleetJWT.assemble(~s("string"), %{"aud" => [FleetJWT.na()]}),
             "!!!." <> "e30" <> ".c2ln"
           ] do
-        assert {:error, %Error{reason: :invalid_jwt}} =
+        assert {:error, %Error{reason: :invalid_tokens}} =
                  Auth.validate_fleet_token(%Auth{token: token}, "na")
       end
     end
@@ -148,6 +144,19 @@ defmodule TeslaApi.AuthTest do
           refute text =~ input.token
         end
       end
+    end
+  end
+
+  describe "fetch_client_id/0" do
+    test "有設定時回傳 Client ID" do
+      assert {:ok, "fleet-client-id"} = Auth.fetch_client_id()
+    end
+
+    test "沒有設定時回傳 :missing_client_id，訊息只是設定鍵" do
+      Application.put_env(:teslamate, Config, Config.load!(fn _ -> nil end))
+
+      assert {:error, %Error{reason: :missing_client_id, message: "TESLA_FLEET_CLIENT_ID"}} =
+               Auth.fetch_client_id()
     end
   end
 

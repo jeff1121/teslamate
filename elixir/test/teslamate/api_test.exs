@@ -10,6 +10,7 @@ defmodule TeslaMate.ApiTest do
 
   @access FleetJWT.build()
   @new_access FleetJWT.build(%{"jti" => "refreshed"})
+  @renewed_access FleetJWT.build(%{"jti" => "renewed"})
 
   @token_url "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token"
   @region_url "https://fleet-api.prd.na.vn.cloud.tesla.com/api/1/users/region"
@@ -68,7 +69,7 @@ defmodule TeslaMate.ApiTest do
      ]}
   end
 
-  # 只替換刷新；JWT 檢查維持真實的實作。
+  # 只替換刷新；JWT 檢查維持真實的實作，所以刷新成功時要回傳合法的 Fleet JWT。
   defp auth_mock(pid) do
     {TeslaApi.Auth, [:passthrough],
      [
@@ -79,7 +80,13 @@ defmodule TeslaMate.ApiTest do
 
          auth ->
            send(pid, {TeslaApi.Auth, {:refresh, auth}})
-           {:ok, %TeslaApi.Auth{token: "$token", refresh_token: "$token", expires_in: 10_000_000}}
+
+           {:ok,
+            %TeslaApi.Auth{
+              token: @new_access,
+              refresh_token: "$new_refresh",
+              expires_in: 10_000_000
+            }}
        end
      ]}
   end
@@ -90,9 +97,11 @@ defmodule TeslaMate.ApiTest do
   end
 
   # 以真實的 %Tesla.Env{} 攔在 Finch adapter：刷新、區域與車輛端點各有回應。
-  # `refresh:` 可以是 {status, body}，或接收「第幾次呼叫」的函式。
+  # `refresh:`、`region:` 可以是 {status, body}，或接收「第幾次呼叫」的函式；
+  # `vehicles:` 可以是 {status, body}，或接收請求（%Tesla.Env{}）的函式。
   defp fleet_adapter(pid, opts \\ []) do
     calls = :counters.new(1, [])
+    region_calls = :counters.new(1, [])
 
     refresh =
       Keyword.get(opts, :refresh, {
@@ -118,14 +127,49 @@ defmodule TeslaMate.ApiTest do
              if is_function(refresh), do: refresh.(:counters.get(calls, 1)), else: refresh
 
            {:get, "/api/1/users/region"} ->
-             region
+             :counters.add(region_calls, 1, 1)
+             if is_function(region), do: region.(:counters.get(region_calls, 1)), else: region
 
            {:get, "/api/1/" <> _} ->
-             vehicles
+             if is_function(vehicles), do: vehicles.(env), else: vehicles
          end
 
        {:ok, %Tesla.Env{env | status: status, headers: [], body: body}}
      end}
+  end
+
+  defp token_response(access, refresh_token) do
+    {200, %{"access_token" => access, "refresh_token" => refresh_token, "expires_in" => 28_800}}
+  end
+
+  # 讓前 n 個呼叫端都送出請求後才一起放行，確保每個請求都是以舊權杖發出、也都先拿到 401。
+  defp barrier(n) do
+    counter = :counters.new(1, [])
+
+    fn ->
+      :counters.add(counter, 1, 1)
+      wait_until(fn -> :counters.get(counter, 1) >= n end)
+    end
+  end
+
+  defp wait_until(fun, tries \\ 400) do
+    cond do
+      fun.() ->
+        :ok
+
+      tries == 0 ->
+        raise "等待逾時"
+
+      true ->
+        Process.sleep(5)
+        wait_until(fun, tries - 1)
+    end
+  end
+
+  defp concurrently(n, fun) do
+    1..n
+    |> Task.async_stream(fn _ -> fun.() end, max_concurrency: n, timeout: 10_000)
+    |> Enum.map(fn {:ok, result} -> result end)
   end
 
   defp region_body(region) do
@@ -254,6 +298,7 @@ defmodule TeslaMate.ApiTest do
       end
     end
 
+    @tag :capture_log
     test "fails if api returns error", %{test: name} do
       with_mock TeslaApi.Auth,
                 [:passthrough],
@@ -305,84 +350,172 @@ defmodule TeslaMate.ApiTest do
       end
     end
 
-    test "不是 Fleet 權杖時在送出任何請求前就拒絕，也不動到儲存的權杖", %{test: name} do
+    @tag :capture_log
+    test "不是 Fleet 權杖時在送出任何請求前就拒絕，以穩定的 reason 回報，也不動到儲存的權杖", %{test: name} do
       cases = [
-        {:invalid_jwt, "opaque-token"},
-        {:invalid_jwt, "a.b.c"},
-        {:missing_scope, FleetJWT.build(%{"scp" => ["openid", "offline_access"]})},
-        {:audience_mismatch, FleetJWT.build(%{"aud" => [FleetJWT.eu()], "ou_code" => "EU"})}
+        {:invalid_tokens, "opaque-token"},
+        {:invalid_tokens, "a.b.c"},
+        {:missing_required_scope, FleetJWT.build(%{"scp" => ["openid", "offline_access"]})},
+        {:incorrect_region, FleetJWT.build(%{"aud" => [FleetJWT.eu()], "ou_code" => "EU"})}
       ]
 
       with_mocks [fleet_adapter(self())] do
         :ok = start_api(name, tokens: nil)
 
         for {reason, access} <- cases do
-          assert {:error, %Error{reason: ^reason, message: message}} =
+          assert {:error, %Error{reason: ^reason, message: message} = error} =
                    Api.sign_in(name, %Tokens{access: access, refresh: "$refresh"})
 
-          assert is_binary(message) and message != ""
-          refute message =~ access
+          # 訊息是不含權杖與 claims 的穩定代碼，不是寫死某個語系的文字。
+          assert message =~ ~r/\A[a-z_]+\z/
+          refute inspect(error) =~ access
         end
 
         assert [] == requests()
         refute_received {AuthMock, _}
         refute_received {VehiclesMock, :restart}
-        assert false == Api.signed_in?(name)
-      end
-    end
-
-    test "缺少 Client ID 時回報 :missing_client_id，不向上游送出任何請求", %{test: name} do
-      Application.put_env(:teslamate, Config, Config.load!(fn _ -> nil end))
-
-      with_mocks [fleet_adapter(self())] do
-        :ok = start_api(name, tokens: nil)
-
-        assert {:error, %Error{reason: :missing_client_id}} = Api.sign_in(name, @sign_in_tokens)
-
-        assert [] == requests()
-        refute_received {AuthMock, _}
         assert false == Api.signed_in?(name)
       end
     end
 
     @tag :capture_log
-    test "區域不符時擋下登入、清掉剛保存的權杖，並說明原因", %{test: name} do
-      with_mocks [fleet_adapter(self(), region: {200, region_body("eu")})] do
+    test "缺少 Client ID 時，即使權杖不是 JWT 也先回報 :missing_client_id，不送出任何請求", %{test: name} do
+      Application.put_env(:teslamate, Config, Config.load!(fn _ -> nil end))
+
+      tokens = [
+        "opaque-token",
+        "a.b.c",
+        FleetJWT.build(%{"scp" => ["openid"]}),
+        FleetJWT.build(%{"aud" => [FleetJWT.eu()], "ou_code" => "EU"}),
+        @access
+      ]
+
+      with_mocks [fleet_adapter(self())] do
         :ok = start_api(name, tokens: nil)
 
-        assert {:error, %Error{reason: :region_mismatch, message: message}} =
+        for access <- tokens do
+          assert {:error, %Error{reason: :missing_client_id, message: "TESLA_FLEET_CLIENT_ID"}} =
+                   Api.sign_in(name, %Tokens{access: access, refresh: "$refresh"})
+        end
+
+        assert [] == requests()
+        refute_received {AuthMock, _}
+        refute_received {VehiclesMock, :restart}
+        assert false == Api.signed_in?(name)
+      end
+    end
+
+    for {label, reason, access} <- [
+          {"缺少 vehicle_device_data 權限", :missing_required_scope,
+           FleetJWT.build(%{"scp" => ["openid", "offline_access"], "jti" => "no-scope"})},
+          {"aud 不是設定區域", :incorrect_region,
+           FleetJWT.build(%{"aud" => [FleetJWT.eu()], "ou_code" => "EU", "jti" => "eu"})},
+          {"不是 JWT", :invalid_tokens, "opaque-new-access-token"}
+        ] do
+      @tag :capture_log
+      test "刷新後實際要用的新權杖#{label}時不放行：不查區域、不保存、不刪除", %{test: name} do
+        access = unquote(access)
+        reason = unquote(reason)
+
+        refresh =
+          {200,
+           %{"access_token" => access, "refresh_token" => "$new_refresh", "expires_in" => 28_800}}
+
+        with_mocks [fleet_adapter(self(), refresh: refresh)] do
+          :ok = start_api(name, tokens: nil)
+
+          assert {:error, %Error{reason: ^reason} = error} = Api.sign_in(name, @sign_in_tokens)
+
+          # 只送出刷新請求；新權杖不合格，所以不會拿去問區域。
+          assert [%Tesla.Env{url: @token_url}] = requests()
+
+          for secret <- [access, "$new_refresh", "$refresh"] do
+            refute inspect(error) =~ secret
+          end
+
+          refute_received {AuthMock, _}
+          refute_received {VehiclesMock, :restart}
+          assert false == Api.signed_in?(name)
+        end
+      end
+    end
+
+    @tag :capture_log
+    test "區域不符時擋下登入，回報 :incorrect_region，且不保存、不刪除任何權杖", %{test: name} do
+      stored = %Tokens{access: :error, refresh: :error}
+
+      with_mocks [fleet_adapter(self(), region: {200, region_body("eu")})] do
+        :ok = start_api(name, tokens: stored)
+
+        assert {:error, %Error{reason: :incorrect_region, message: "region_mismatch"}} =
                  Api.sign_in(name, @sign_in_tokens)
 
-        assert message =~ "TESLA_FLEET_REGION"
+        assert [%Tesla.Env{url: @token_url}, %Tesla.Env{url: @region_url}] = requests()
 
-        # 刷新端點已把舊的刷新權杖用掉，所以先保存、確認失敗後再刪除。
-        assert_receive {AuthMock, {:save, %TeslaApi.Auth{token: @new_access}}}
-        assert_receive {AuthMock, :delete_tokens}
-
+        # 新權杖沒有通過區域核對之前不寫入任何東西，崩潰後也不會留下被誤當成已驗證的資料。
+        refute_received {AuthMock, _}
         refute_received {VehiclesMock, :restart}
+        assert ^stored = AuthMock.get_tokens(:"auth_#{name}")
+
         assert false == Api.signed_in?(name)
         assert {:error, :not_signed_in} = Api.list_vehicles(name)
       end
     end
 
-    for {label, response} <- [
-          {"伺服器錯誤", {503, %{}}},
-          {"權杖被拒", {401, %{}}},
-          {"被限流", {429, %{}}},
-          {"回應格式不明", {200, %{"response" => %{}}}}
+    test "回應的地區代碼大小寫不同時仍相容", %{test: name} do
+      region = {200, %{"response" => %{"region" => "NA", "fleet_api_base_url" => FleetJWT.na()}}}
+
+      with_mocks [fleet_adapter(self(), region: region)] do
+        :ok = start_api(name, tokens: nil)
+
+        assert :ok = Api.sign_in(name, @sign_in_tokens)
+        assert_receive {AuthMock, {:save, %TeslaApi.Auth{token: @new_access}}}
+        assert true == Api.signed_in?(name)
+      end
+    end
+
+    for {label, reason, response} <- [
+          {"伺服器錯誤", :region_lookup, {503, %{}}},
+          {"權杖被拒", :unauthorized, {401, %{}}},
+          {"被限流", :too_many_requests, {429, %{}}},
+          {"回應格式不明", :region_lookup, {200, %{"response" => %{}}}}
         ] do
       @tag :capture_log
-      test "區域查詢失敗（#{label}）無法確認時不放行", %{test: name} do
+      test "區域查詢失敗（#{label}）無法確認時不放行，也不替換或刪除已儲存的權杖", %{test: name} do
+        reason = unquote(reason)
+        stored = %Tokens{access: :error, refresh: :error}
+
         with_mocks [fleet_adapter(self(), region: unquote(Macro.escape(response)))] do
-          :ok = start_api(name, tokens: nil)
+          :ok = start_api(name, tokens: stored)
 
-          assert {:error, %Error{}} = Api.sign_in(name, @sign_in_tokens)
+          assert {:error, %Error{reason: ^reason}} = Api.sign_in(name, @sign_in_tokens)
 
-          assert_receive {AuthMock, {:save, _}}
-          assert_receive {AuthMock, :delete_tokens}
+          assert [%Tesla.Env{url: @token_url}, %Tesla.Env{url: @region_url}] = requests()
+
+          refute_received {AuthMock, _}
           refute_received {VehiclesMock, :restart}
+          assert ^stored = AuthMock.get_tokens(:"auth_#{name}")
           assert false == Api.signed_in?(name)
         end
+      end
+    end
+
+    @tag :capture_log
+    test "區域不符被擋下之後，仍可重新登入", %{test: name} do
+      region = fn
+        1 -> {200, region_body("eu")}
+        _ -> {200, region_body("na")}
+      end
+
+      with_mocks [fleet_adapter(self(), region: region)] do
+        :ok = start_api(name, tokens: nil)
+
+        assert {:error, %Error{reason: :incorrect_region}} = Api.sign_in(name, @sign_in_tokens)
+        assert :ok = Api.sign_in(name, @sign_in_tokens)
+
+        assert_receive {AuthMock, {:save, %TeslaApi.Auth{token: @new_access}}}
+        refute_received {AuthMock, :delete_tokens}
+        assert true == Api.signed_in?(name)
       end
     end
 
@@ -544,42 +677,197 @@ defmodule TeslaMate.ApiTest do
       end
     end
 
-    test "多台車同時收到 401，只會換一次權杖", %{test: name} do
+    for n <- [6, 12] do
+      test "#{n} 台車同一批收到 401，刷新成功後仍保持登入，且只換一次權杖", %{test: name} do
+        n = unquote(n)
+        clock = start_clock()
+
+        refresh = fn
+          1 -> token_response(@new_access, "$new_refresh")
+          _ -> token_response(@renewed_access, "$renewed_refresh")
+        end
+
+        # 舊權杖一律回 401（等到 n 個請求都到齊才一起回），新權杖回 200。
+        gate = barrier(n)
+
+        vehicles = fn env ->
+          case Tesla.get_header(env, "Authorization") do
+            "Bearer " <> @renewed_access ->
+              {200, %{"response" => []}}
+
+            _expired ->
+              gate.()
+              {401, %{}}
+          end
+        end
+
+        with_mocks [fleet_adapter(self(), refresh: refresh, vehicles: vehicles)] do
+          :ok = start_api(name, tokens: nil, now: clock.now)
+          assert :ok = Api.sign_in(name, @sign_in_tokens)
+          assert [_refresh, _region] = requests()
+
+          # 登入時剛換過一次；冷卻期過了才會再換。
+          advance(clock, :timer.seconds(31))
+
+          results = concurrently(n, fn -> Api.list_vehicles(name) end)
+
+          assert results == List.duplicate({:error, :unauthorized}, n)
+
+          assert [%Tesla.Env{} = refresh] = name |> settle() |> refresh_requests()
+          assert URI.decode_query(refresh.body)["refresh_token"] == "$new_refresh"
+
+          assert true == Api.signed_in?(name)
+          assert :ok = :fuse.ask(:"#{name}.unauthorized", :sync)
+
+          # 之後的請求改用刷新後的新權杖。
+          assert {:ok, []} = Api.list_vehicles(name)
+          assert [%Tesla.Env{} = request] = requests()
+          assert Tesla.get_header(request, "Authorization") == "Bearer " <> @renewed_access
+        end
+      end
+    end
+
+    @tag :capture_log
+    test "同一批 401 遇到刷新失敗，也只算一個失敗週期：仍保持登入，上游只被打一次", %{test: name} do
+      n = 8
       clock = start_clock()
 
-      with_mocks [fleet_adapter(self(), vehicles: {401, %{}})] do
+      refresh = fn
+        1 -> token_response(@new_access, "$new_refresh")
+        _ -> {500, %{"error" => "server_error"}}
+      end
+
+      gate = barrier(n)
+
+      vehicles = fn _env ->
+        gate.()
+        {401, %{}}
+      end
+
+      with_mocks [fleet_adapter(self(), refresh: refresh, vehicles: vehicles)] do
         :ok = start_api(name, tokens: nil, now: clock.now)
         assert :ok = Api.sign_in(name, @sign_in_tokens)
         assert [_refresh, _region] = requests()
 
         advance(clock, :timer.seconds(31))
 
-        results =
-          1..4
-          |> Task.async_stream(fn id -> Api.get_vehicle(name, id) end)
-          |> Enum.map(fn {:ok, result} -> result end)
+        results = concurrently(n, fn -> Api.list_vehicles(name) end)
 
-        assert results == List.duplicate({:error, :unauthorized}, 4)
-
+        assert results == List.duplicate({:error, :unauthorized}, n)
         assert [%Tesla.Env{url: @token_url}] = name |> settle() |> refresh_requests()
+
         assert true == Api.signed_in?(name)
+        assert :ok = :fuse.ask(:"#{name}.unauthorized", :sync)
+
+        retry_in = name |> :sys.get_state() |> Map.fetch!(:refresh_timer) |> Process.read_timer()
+        assert retry_in in (:timer.minutes(5) - 5_000)..:timer.minutes(5)
       end
     end
 
     @tag :capture_log
-    test "失敗的刷新同樣算一次嘗試：不連續重打，5 分鐘後重試，仍保持登入", %{test: name} do
+    test "彼此獨立的失敗週期累積起來仍會登出；退避期間的 401 不再打到上游", %{test: name} do
+      clock = start_clock()
+
+      refresh = fn
+        1 -> token_response(@new_access, "$new_refresh")
+        _ -> {500, %{"error" => "server_error"}}
+      end
+
+      with_mocks [fleet_adapter(self(), refresh: refresh, vehicles: {401, %{}})] do
+        :ok = start_api(name, tokens: nil, now: clock.now)
+        assert :ok = Api.sign_in(name, @sign_in_tokens)
+        assert [_refresh, _region] = requests()
+
+        # 每個週期相隔 31 秒：都算獨立的失敗，但全都落在第一次失敗後的 5 分鐘退避內。
+        for _ <- 1..5 do
+          advance(clock, :timer.seconds(31))
+          assert {:error, :unauthorized} = Api.list_vehicles(name)
+        end
+
+        assert true == Api.signed_in?(name)
+        assert [%Tesla.Env{url: @token_url}] = name |> settle() |> refresh_requests()
+
+        advance(clock, :timer.seconds(31))
+        assert {:error, :not_signed_in} = Api.list_vehicles(name)
+
+        assert false == Api.signed_in?(name)
+        assert {:error, :not_signed_in} = Api.get_vehicle(name, 1)
+        assert [] == settle(name) |> refresh_requests()
+      end
+    end
+
+    @tag :capture_log
+    test "權杖已經換新後才處理的舊 401 屬於前一個週期：不計入失敗、不再通知刷新", %{test: name} do
+      test_pid = self()
+      clock = start_clock()
+
+      refresh = fn
+        1 -> token_response(@new_access, "$new_refresh")
+        2 -> token_response(@renewed_access, "$renewed_refresh")
+        _ -> {500, %{"error" => "server_error"}}
+      end
+
+      vehicles = fn env ->
+        case Tesla.get_header(env, "Authorization") do
+          "Bearer " <> @new_access ->
+            # 舊權杖的請求：等權杖換新之後才送回 401。
+            send(test_pid, {:in_flight, self()})
+
+            receive do
+              :release -> {401, %{}}
+            after
+              5_000 -> raise "沒有放行"
+            end
+
+          _renewed ->
+            {401, %{}}
+        end
+      end
+
+      with_mocks [fleet_adapter(self(), refresh: refresh, vehicles: vehicles)] do
+        :ok = start_api(name, tokens: nil, now: clock.now)
+        assert :ok = Api.sign_in(name, @sign_in_tokens)
+        assert [_refresh, _region] = requests()
+
+        advance(clock, :timer.seconds(31))
+        task = Task.async(fn -> Api.list_vehicles(name) end)
+        assert_receive {:in_flight, task_pid}
+
+        # 在舊請求回來之前，權杖已經換新。
+        send(name, :refresh_auth)
+        assert [%Tesla.Env{url: @token_url}] = name |> settle() |> refresh_requests()
+
+        # 冷卻與時間窗都過了：若這則 401 被當成新的失敗，就會計數並再通知刷新。
+        advance(clock, :timer.seconds(31))
+        send(task_pid, :release)
+
+        assert {:error, :unauthorized} = Task.await(task)
+        assert [] == name |> settle() |> refresh_requests()
+
+        # 舊 401 不佔名額：之後仍可承受 5 個獨立週期，第 6 個才登出。
+        for _ <- 1..5 do
+          advance(clock, :timer.seconds(31))
+          assert {:error, :unauthorized} = Api.list_vehicles(name)
+        end
+
+        assert true == Api.signed_in?(name)
+
+        advance(clock, :timer.seconds(31))
+        assert {:error, :not_signed_in} = Api.list_vehicles(name)
+      end
+    end
+
+    @tag :capture_log
+    test "刷新失敗進入 5 分鐘退避：與上次成功的時間分開，之後的事件都不再打上游", %{test: name} do
       clock = start_clock()
 
       refresh = fn
         1 ->
-          {200,
-           %{
-             "access_token" => @new_access,
-             "refresh_token" => "$new_refresh",
-             "expires_in" => 28_800
-           }}
+          token_response(@new_access, "$new_refresh")
 
         _ ->
+          # 這次刷新耗時 60 秒：退避要從失敗發生的當下起算。
+          advance(clock, :timer.seconds(60))
           {500, %{"error" => "server_error"}}
       end
 
@@ -590,17 +878,44 @@ defmodule TeslaMate.ApiTest do
 
         advance(clock, :timer.seconds(31))
         for _ <- 1..5, do: send(name, :refresh_auth)
-
         assert [%Tesla.Env{url: @token_url}] = settle(name)
 
-        # 冷卻內的後續事件不再打上游。
-        for _ <- 1..5, do: send(name, :refresh_auth)
-        assert [] == settle(name)
+        # 失敗不是成功：上次成功仍是登入的那一刻，退避從失敗後（91 秒）起算 5 分鐘。
+        assert %{last_success_at: 0, backoff_until: 391_000} = :sys.get_state(name)
+
+        # 排隊的事件、冷卻（30 秒）過後的事件，直到退避的最後一毫秒前都不打上游。
+        for ms <- [0, :timer.seconds(60), :timer.seconds(60), :timer.seconds(179) + 999] do
+          advance(clock, ms)
+          for _ <- 1..3, do: send(name, :refresh_auth)
+          assert [] == settle(name)
+        end
 
         assert true == Api.signed_in?(name)
 
-        retry_in = name |> :sys.get_state() |> Map.fetch!(:refresh_timer) |> Process.read_timer()
-        assert retry_in in (:timer.minutes(5) - 5_000)..:timer.minutes(5)
+        # 退避一滿就放行一次。
+        advance(clock, 1)
+        for _ <- 1..3, do: send(name, :refresh_auth)
+        assert [%Tesla.Env{url: @token_url}] = settle(name)
+      end
+    end
+
+    @tag :capture_log
+    test "啟動時刷新失敗同樣進入退避，仍以儲存的權杖保持登入", %{test: name} do
+      clock = start_clock()
+
+      with_mocks [fleet_adapter(self(), refresh: {500, %{"error" => "server_error"}})] do
+        :ok = start_api(name, tokens: @valid_tokens, now: clock.now)
+        assert [%Tesla.Env{url: @token_url}] = requests()
+        assert true == Api.signed_in?(name)
+        assert %{last_success_at: nil} = :sys.get_state(name)
+
+        advance(clock, :timer.minutes(5) - 1)
+        for _ <- 1..3, do: send(name, :refresh_auth)
+        assert [] == settle(name)
+
+        advance(clock, 1)
+        for _ <- 1..3, do: send(name, :refresh_auth)
+        assert [%Tesla.Env{url: @token_url}] = settle(name)
       end
     end
 
@@ -684,8 +999,8 @@ defmodule TeslaMate.ApiTest do
            refresh: fn
              %TeslaApi.Auth{token: @access} ->
                auth = %TeslaApi.Auth{
-                 token: "$token",
-                 refresh_token: "$token",
+                 token: @new_access,
+                 refresh_token: "$new_refresh",
                  expires_in: 10_000_000
                }
 
@@ -713,8 +1028,8 @@ defmodule TeslaMate.ApiTest do
           # retry until the fuse metls and we're signed out
           assert :ok ==
                    Enum.reduce_while(1..10, nil, fn _, _ ->
-                     # Each 401 may refresh again once the cooldown has passed.
-                     advance(clock, :timer.seconds(31))
+                     # 每一輪都要等刷新失敗後的退避期過了，401 才會再次觸發刷新。
+                     advance(clock, :timer.minutes(5))
 
                      case api_fn.() do
                        {:error, :unauthorized} ->
@@ -788,7 +1103,7 @@ defmodule TeslaMate.ApiTest do
     test ":too_many_requests carries the retry-after seconds", %{test: name} do
       api_error = %TeslaApi.Error{reason: :too_many_requests, message: 300}
 
-      # An error that carries the response must not take the generic path.
+      # 帶有回應的錯誤不能走一般的錯誤路徑，否則 retry-after 的秒數會遺失。
       api_error_with_env = %TeslaApi.Error{
         reason: :too_many_requests,
         message: 42,
