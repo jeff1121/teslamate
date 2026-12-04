@@ -79,7 +79,7 @@ services:
       - mosquitto-conf:/mosquitto/config
       - mosquitto-data:/mosquitto/data
 
-  # 啟用遙測時請一併套用 fleet-telemetry/compose.mqtt-acl.yml。
+  # 正式組態只由 ACL 覆寫檔掛載；單開 profile 時映像會因缺少組態而停止。
   fleet-telemetry:
     <<: *common-config
     image: docker.io/tesla/fleet-telemetry:v0.10.2@sha256:d9897fb8bc2842caba8606cc4b46da0365667eb96954b48879fab1a6c705a2ef
@@ -89,19 +89,6 @@ services:
       - mosquitto
     expose:
       - "8443"
-    volumes:
-      - type: bind
-        source: ./fleet-telemetry/local/config.json
-        target: /etc/fleet-telemetry/config.json
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ./fleet-telemetry/local/tls
-        target: /etc/fleet-telemetry/tls
-        read_only: true
-        bind:
-          create_host_path: false
     cap_drop:
       - ALL
 

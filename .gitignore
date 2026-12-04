@@ -48,6 +48,18 @@ npm-debug.log
 config/*.env
 .env
 
+# 本機私鑰、憑證及金鑰庫不納入版本控制（不分副檔名大小寫）。
+*.[pP][eE][mM]
+*.[kK][eE][yY]
+*.[cC][rR][tT]
+*.[cC][eE][rR]
+*.[cC][eE][rR][tT]
+*.[dD][eE][rR]
+*.[pP]12
+*.[pP][fF][xX]
+*.[jJ][kK][sS]
+*.[kK][eE][yY][sS][tT][oO][rR][eE]
+
 /elixir/import/
 .srtm_cache/
 
