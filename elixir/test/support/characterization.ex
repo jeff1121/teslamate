@@ -38,7 +38,7 @@ defmodule TeslaMate.Characterization do
           {"vehicle": {<raw Tesla API JSON, decoded by TeslaApi.Vehicle.result/1>}},
           {"snapshot": true, "vehicle": {...}},
           {"error": "vehicle_unavailable"},
-          {"error": {"too_many_request": 900}},
+          {"error": {"too_many_requests": 900}},
           {"stream": "<data:update wire CSV value>"},
           {"stream_control": "inactive"},
           {"call": "suspend_logging"},
@@ -95,7 +95,7 @@ defmodule TeslaMate.Characterization do
   because the causal barrier repeats it — and not in an error event either,
   whose unavailable counter keeps running under repeats. An `error` is a
   reason string (`vehicle_unavailable`, `unknown`, `timeout`, …) or
-  `{"too_many_request": <seconds>}`, the rate-limit response `TeslaMate.Api`
+  `{"too_many_requests": <seconds>}`, the rate-limit response `TeslaMate.Api`
   returns as a 3-tuple with the retry-after seconds — served like any error,
   never a terminal (its backoff keeps running under repeats, and it is no
   halt). The barrier also refuses a terminal reached through the probe and
@@ -134,7 +134,7 @@ defmodule TeslaMate.Characterization do
   call is outer behaviour — what the UI would get back — and is captured in
   the golden's `calls` section in delivery order (`{"suspend_logging":
   "ok"}` or `{"suspend_logging": {"error": "user_present"}}`, or
-  `{"suspend_logging": {"error": {"too_many_request": 900}}}` when the
+  `{"suspend_logging": {"error": {"too_many_requests": 900}}}` when the
   strict fetch is rate-limited); a rejection is pinned, never a harness
   error. The section exists only when the scenario declares call events. A
   dying proxy and a call that never completes raise with named errors. A
@@ -927,8 +927,8 @@ defmodule TeslaMate.Characterization do
 
   # The rate-limit rejection of the manual suspend carries the retry-after
   # seconds (fetch_strict/2); pinned in the scenario's own error form.
-  defp canonical_call({call, {:error, {:too_many_request, retry_after}}}),
-    do: %{Atom.to_string(call) => %{"error" => %{"too_many_request" => retry_after}}}
+  defp canonical_call({call, {:error, {:too_many_requests, retry_after}}}),
+    do: %{Atom.to_string(call) => %{"error" => %{"too_many_requests" => retry_after}}}
 
   defp canonical_call({call, {:error, %Ecto.Changeset{} = changeset}}) do
     errors = Ecto.Changeset.traverse_errors(changeset, fn {msg, _opts} -> msg end)
@@ -996,13 +996,13 @@ defmodule TeslaMate.Characterization do
         %{"vehicle" => raw} ->
           {:ok, TeslaApi.Vehicle.result(raw)}
 
-        %{"error" => %{"too_many_request" => retry_after}}
+        %{"error" => %{"too_many_requests" => retry_after}}
         when is_integer(retry_after) and retry_after > 0 ->
-          {:error, :too_many_request, retry_after}
+          {:error, :too_many_requests, retry_after}
 
         %{"error" => %{} = other} ->
           raise ArgumentError,
-                ~s("error" takes a reason string or {"too_many_request": <seconds>}, ) <>
+                ~s("error" takes a reason string or {"too_many_requests": <seconds>}, ) <>
                   "got #{inspect(other)}"
 
         %{"error" => reason} when is_binary(reason) ->
@@ -1041,7 +1041,7 @@ defmodule TeslaMate.Characterization do
                 "must be an API event, because the causal barrier repeats it"
 
       {:error, _, _} ->
-        raise "a scenario cannot end in a too_many_request event — its retry backoff " <>
+        raise "a scenario cannot end in a too_many_requests event — its retry backoff " <>
                 "keeps running under repeats, so it is never repeat-neutral and never a halt"
 
       {:error, _} when not halt? ->

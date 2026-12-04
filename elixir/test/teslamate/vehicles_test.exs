@@ -172,8 +172,8 @@ defmodule TeslaMate.VehiclesTest do
         :ok = answer(answer, {:error, :not_signed_in})
         assert {:error, :not_signed_in} = Vehicles.discover()
 
-        :ok = answer(answer, {:error, :too_many_request, 30})
-        assert {:error, :too_many_request} = Vehicles.discover()
+        :ok = answer(answer, {:error, :too_many_requests, 30})
+        assert {:error, :too_many_requests} = Vehicles.discover()
 
         :ok = answer(answer, {:error, :timeout})
         assert {:error, :timeout} = Vehicles.discover()

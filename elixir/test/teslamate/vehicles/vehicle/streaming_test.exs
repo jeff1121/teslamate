@@ -273,14 +273,14 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
       events = [
         {:ok, online_event(now_ts)},
         {:ok, drive_event(now_ts, "D", 30)},
-        notify_when_served.({:error, :too_many_request, retry_after}),
+        notify_when_served.({:error, :too_many_requests, retry_after}),
         notify_when_served.({:ok, drive_event(now_ts, "D", 30)})
       ]
 
       :ok = start_vehicle(name, events)
 
       assert_receive {:start_drive, _car}
-      assert_receive {:vehicle_data, rejected_at, {:error, :too_many_request, ^retry_after}}
+      assert_receive {:vehicle_data, rejected_at, {:error, :too_many_requests, ^retry_after}}
       deadline = rejected_at + retry_after
 
       :ok = stream_until(name, deadline)

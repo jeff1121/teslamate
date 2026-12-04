@@ -6,7 +6,7 @@ defmodule TeslaApi.Auth.RefreshTest do
 
   alias TeslaApi.{Auth, Config, Error}
 
-  @auth %Auth{token: "qts-access-token", refresh_token: "refresh-token"}
+  @auth %Auth{token: "access-token", refresh_token: "refresh-token"}
 
   setup do
     config = Application.fetch_env!(:teslamate, Config)
@@ -47,6 +47,31 @@ defmodule TeslaApi.Auth.RefreshTest do
 
       assert {{:ok, %Auth{token: "access", refresh_token: "new-refresh", expires_in: 28_800}}, _} =
                refresh(status: 200, body: body)
+    end
+
+    test "從新的 Fleet 權杖帶出 scopes、audience 與 region" do
+      body = %{"access_token" => FleetJWT.build(), "expires_in" => 28_800}
+
+      assert {{:ok, %Auth{} = auth}, _} = refresh(status: 200, body: body)
+
+      assert auth.scopes == ["openid", "offline_access", "vehicle_device_data"]
+      assert FleetJWT.na() in auth.audience
+      assert auth.region == "na"
+    end
+
+    test "不是 JWT 的新權杖不會讓刷新失敗，推導欄位留空" do
+      body = %{"access_token" => "opaque-access", "expires_in" => 28_800}
+
+      assert {{:ok, %Auth{scopes: [], audience: [], region: nil}}, _} =
+               refresh(status: 200, body: body)
+    end
+
+    test "回應是真正的 JSON 位元組（含 content-type）時也能解開" do
+      body = Jason.encode!(%{"access_token" => "access", "expires_in" => 60})
+      headers = [{"content-type", "application/json; charset=utf-8"}]
+
+      assert {{:ok, %Auth{token: "access", expires_in: 60}}, _} =
+               refresh(status: 200, headers: headers, body: body)
     end
 
     # RFC 6749 §6
@@ -174,7 +199,45 @@ defmodule TeslaApi.Auth.RefreshTest do
              refresh(status: 200, body: %{"access_token" => "access", "expires_in" => 60})
 
     assert_received {:request, %Tesla.Env{url: "https://auth.example/custom/oauth/token"} = env}
-    assert Jason.decode!(env.body)["client_id"] == "configured-client"
+    assert URI.decode_query(env.body)["client_id"] == "configured-client"
+  end
+
+  describe "官方第三方刷新表單" do
+    setup do
+      body = %{"access_token" => "access", "expires_in" => 60}
+      assert {{:ok, %Auth{}}, _log} = refresh(status: 200, body: body)
+      assert_received {:request, %Tesla.Env{} = env}
+      %{env: env}
+    end
+
+    test "以預設的 Fleet 權杖端點發出 POST", %{env: env} do
+      assert env.method == :post
+      assert env.url == "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token"
+    end
+
+    test "內容類型是 application/x-www-form-urlencoded", %{env: env} do
+      assert Tesla.get_header(env, "content-type") == "application/x-www-form-urlencoded"
+    end
+
+    test "表單只有 grant_type、client_id、refresh_token 三個欄位", %{env: env} do
+      assert URI.decode_query(env.body) == %{
+               "grant_type" => "refresh_token",
+               "client_id" => "fleet-client-id",
+               "refresh_token" => "refresh-token"
+             }
+    end
+
+    test "不帶 scope 與 client_secret", %{env: env} do
+      form = URI.decode_query(env.body)
+
+      refute Map.has_key?(form, "scope")
+      refute Map.has_key?(form, "client_secret")
+    end
+
+    test "要求 JSON 回應，且不送瀏覽器用的 Accept 標頭", %{env: env} do
+      assert Tesla.get_header(env, "accept") == "application/json"
+      assert Tesla.get_header(env, "accept-language") == nil
+    end
   end
 
   test "缺少 Client ID 時拒絕刷新，不向上游傳送權杖" do
