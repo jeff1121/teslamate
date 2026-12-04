@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -25,6 +26,9 @@ public sealed class OAuthFlowTests
     private const string Code = "fixture + & code";
     private const string Origin = "https://oauth.example.test";
     private const string Callback = Origin + "/oauth/callback";
+    private const string BaseScopes = "openid offline_access vehicle_device_data";
+    private const string DefaultScopes = "openid offline_access vehicle_device_data vehicle_location";
+    private const string JwtWithLocation = """{"scp":["openid","offline_access","vehicle_device_data","vehicle_location"]}""";
 
     [Fact]
     public async Task 首頁金鑰及防偽驗證不可略過()
@@ -62,10 +66,14 @@ public sealed class OAuthFlowTests
         Assert.Equal(HttpStatusCode.Unauthorized, noResult.StatusCode);
     }
 
-    [Fact]
-    public async Task 正確授權會轉到乾淨網址且權杖只顯示一次()
+    [Theory]
+    [InlineData(null, "na", "https://fleet-api.prd.na.vn.cloud.tesla.com")]
+    [InlineData("eu", "eu", "https://fleet-api.prd.eu.vn.cloud.tesla.com")]
+    public async Task 正確授權會轉到乾淨網址且權杖與核准資訊只顯示一次(string? region, string expectedRegion,
+        string expectedAudience)
     {
-        await using var server = new Site();
+        const string approvedScopes = "vehicle_location vehicle_device_data user_data";
+        await using var server = new Site(grantedScopes: approvedScopes, region: region);
         using var browser = server.NewBrowser();
         var state = await BeginAsync(browser);
         using var callback = await browser.GetAsync(CallbackUrl(state));
@@ -82,12 +90,18 @@ public sealed class OAuthFlowTests
         Assert.Equal(ClientSecret, form["client_secret"].ToString());
         Assert.Equal(Code, form["code"].ToString());
         Assert.Equal(Callback, form["redirect_uri"].ToString());
-        Assert.Equal("https://fleet-api.prd.na.vn.cloud.tesla.com", form["audience"].ToString());
+        Assert.Equal(expectedAudience, form["audience"].ToString());
 
         using var result = await browser.GetAsync("/result");
         Assert.Equal(HttpStatusCode.OK, result.StatusCode);
         Assert.True(result.Headers.CacheControl?.NoStore);
+        Assert.Equal("no-referrer", Assert.Single(result.Headers.GetValues("Referrer-Policy")));
         var html = await result.Content.ReadAsStringAsync();
+        Assert.Contains("目前設定的區域（換碼請求的 Audience）", html);
+        Assert.Contains($"{expectedRegion}（{expectedAudience}）", WebUtility.HtmlDecode(html));
+        Assert.Contains("已核准的權限範圍", html);
+        Assert.Contains(approvedScopes, html);
+        Assert.Contains("3600 秒", WebUtility.HtmlDecode(html));
         Assert.Contains("fixture-access&lt;&amp;", html);
         Assert.Contains("fixture-refresh&lt;&amp;", html);
         Assert.DoesNotContain(ClientSecret, html);
@@ -97,6 +111,73 @@ public sealed class OAuthFlowTests
         using var reload = await browser.GetAsync("/result");
         Assert.Equal(HttpStatusCode.Unauthorized, reload.StatusCode);
         Assert.DoesNotContain("fixture-refresh", await reload.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task 停用定位時不要求定位權限且可領取權杖()
+    {
+        await using var server = new Site(includeLocation: false, grantedScopes: BaseScopes);
+        using var browser = server.NewBrowser();
+        var state = await BeginAsync(browser, BaseScopes);
+        using var callback = await browser.GetAsync(CallbackUrl(state));
+        Assert.Equal(HttpStatusCode.SeeOther, callback.StatusCode);
+        using var result = await browser.GetAsync("/result");
+        Assert.Equal(HttpStatusCode.OK, result.StatusCode);
+        Assert.Contains("fixture-refresh&lt;&amp;", await result.Content.ReadAsStringAsync());
+    }
+
+    [Theory]
+    [InlineData(true, BaseScopes)]
+    [InlineData(false, "openid offline_access vehicle_device_data_extended")]
+    [InlineData(true, null)]
+    public async Task 缺少必要的核准權限會清除工作階段且不顯示權杖(bool includeLocation, string? grantedScopes)
+    {
+        await using var server = new Site(includeLocation: includeLocation, grantedScopes: grantedScopes);
+        using var browser = server.NewBrowser();
+        var state = await BeginAsync(browser, includeLocation ? DefaultScopes : BaseScopes);
+        using var callback = await browser.GetAsync(CallbackUrl(state));
+        Assert.Equal("/result", callback.Headers.Location?.OriginalString);
+        using var replay = await browser.GetAsync(CallbackUrl(state));
+        Assert.Equal(HttpStatusCode.BadRequest, replay.StatusCode);
+        Assert.Single(server.Exchange.Requests);
+
+        using var result = await browser.GetAsync("/result");
+        Assert.Equal(HttpStatusCode.Gone, result.StatusCode);
+        Assert.True(result.Headers.CacheControl?.NoStore);
+        var html = await result.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("fixture-access", html);
+        Assert.DoesNotContain("fixture-refresh", html);
+        Assert.DoesNotContain(ClientSecret, html);
+        using var reload = await browser.GetAsync("/result");
+        Assert.Equal(HttpStatusCode.Unauthorized, reload.StatusCode);
+    }
+
+    [Theory]
+    [InlineData(JwtWithLocation, null, true, true)]
+    [InlineData("""{"scp":"openid offline_access vehicle_device_data vehicle_location"}""", null, true, true)]
+    [InlineData("""{"scp":["vehicle_location"]}""", null, true, false)]
+    [InlineData("""{"scp":["vehicle_device_data","vehicle_location",true]}""", null, true, false)]
+    [InlineData("""{"scp":["vehicle_device_data"]}""", null, false, true)]
+    [InlineData(JwtWithLocation, "null", true, true)]
+    [InlineData("""{"scp":["vehicle_device_data"]}""", "null", true, false)]
+    [InlineData(JwtWithLocation, "42", true, false)]
+    [InlineData(JwtWithLocation, "\"vehicle_device_data\"", true, false)]
+    public async Task 只有未提供頂層_scope_時才查驗存取權杖的_scp(string claims, string? scopeJson,
+        bool includeLocation, bool accepted)
+    {
+        var payload = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(claims));
+        var token = $"eyJhbGciOiJSUzI1NiJ9.{payload}.Zml4dHVyZS1zaWduYXR1cmU";
+        await using var server = new Site(includeLocation: includeLocation, grantedScopes: null, accessToken: token,
+            scopeJson: scopeJson);
+        using var browser = server.NewBrowser();
+        var state = await BeginAsync(browser, includeLocation ? DefaultScopes : BaseScopes);
+        using var callback = await browser.GetAsync(CallbackUrl(state));
+        Assert.Equal(HttpStatusCode.SeeOther, callback.StatusCode);
+        using var result = await browser.GetAsync("/result");
+        Assert.Equal(accepted ? HttpStatusCode.OK : HttpStatusCode.Gone, result.StatusCode);
+        var html = await result.Content.ReadAsStringAsync();
+        if (accepted) Assert.Contains(token, html);
+        else Assert.DoesNotContain(token, html);
     }
 
     [Fact]
@@ -212,7 +293,7 @@ public sealed class OAuthFlowTests
     private static string CallbackUrl(string state) => QueryHelpers.AddQueryString("/oauth/callback",
         new Dictionary<string, string?> { ["state"] = state, ["code"] = Code });
 
-    private static async Task<string> BeginAsync(HttpClient browser)
+    private static async Task<string> BeginAsync(HttpClient browser, string expectedScopes = DefaultScopes)
     {
         using var start = await SubmitAsync(browser, OperatorKey);
         Assert.Equal(HttpStatusCode.SeeOther, start.StatusCode);
@@ -225,7 +306,8 @@ public sealed class OAuthFlowTests
         Assert.Contains("httponly", cookie, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("samesite=lax", cookie, StringComparison.OrdinalIgnoreCase);
         var query = QueryHelpers.ParseQuery(url.Query);
-        Assert.Equal("openid offline_access vehicle_device_data", query["scope"].ToString());
+        Assert.Equal(expectedScopes, query["scope"].ToString());
+        Assert.Equal("true", query["require_requested_scopes"].ToString());
         return Assert.IsType<string>(query["state"].FirstOrDefault());
     }
 
@@ -243,10 +325,12 @@ public sealed class OAuthFlowTests
         return await browser.PostAsync(target, body);
     }
 
-    private sealed class Site(HttpStatusCode responseStatus = HttpStatusCode.OK) : WebApplicationFactory<Program>
+    private sealed class Site(HttpStatusCode responseStatus = HttpStatusCode.OK, bool? includeLocation = null,
+        string? grantedScopes = DefaultScopes, string accessToken = AccessToken, string? region = null,
+        string? scopeJson = null) : WebApplicationFactory<Program>
     {
         public FakeClock Clock { get; } = new();
-        public FakeExchange Exchange { get; } = new(responseStatus);
+        public FakeExchange Exchange { get; } = new(responseStatus, grantedScopes, accessToken, scopeJson);
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -257,7 +341,8 @@ public sealed class OAuthFlowTests
                 ["TeslaOAuth:ClientSecret"] = ClientSecret,
                 ["TeslaOAuth:OperatorKey"] = OperatorKey,
                 ["TeslaOAuth:RedirectUri"] = Callback,
-                ["TeslaOAuth:Region"] = "na",
+                ["TeslaOAuth:Region"] = region,
+                ["TeslaOAuth:IncludeLocation"] = includeLocation?.ToString(),
             }));
             builder.ConfigureTestServices(services =>
             {
@@ -286,9 +371,31 @@ public sealed class OAuthFlowTests
         public void Advance(TimeSpan duration) => _now = _now.Add(duration);
     }
 
-    private sealed class FakeExchange(HttpStatusCode responseStatus) : HttpMessageHandler
+    private sealed class FakeExchange(HttpStatusCode responseStatus, string? grantedScopes, string accessToken,
+        string? scopeJson) : HttpMessageHandler
     {
         public ConcurrentQueue<(string Uri, string? MediaType, string Body)> Requests { get; } = new();
+
+        private string ResponseJson()
+        {
+            if (responseStatus != HttpStatusCode.OK) return """{"error_description":"fixture-private-upstream-error"}""";
+            var body = new Dictionary<string, object>
+            {
+                ["access_token"] = accessToken,
+                ["refresh_token"] = RefreshToken,
+                ["expires_in"] = 3600,
+            };
+            if (scopeJson is not null)
+            {
+                using var json = JsonDocument.Parse(scopeJson);
+                body["scope"] = json.RootElement.Clone();
+            }
+            else if (grantedScopes is not null)
+            {
+                body["scope"] = grantedScopes;
+            }
+            return JsonSerializer.Serialize(body);
+        }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -297,9 +404,7 @@ public sealed class OAuthFlowTests
             Requests.Enqueue((request.RequestUri!.AbsoluteUri, request.Content.Headers.ContentType?.MediaType, body));
             return new HttpResponseMessage(responseStatus)
             {
-                Content = new StringContent(responseStatus == HttpStatusCode.OK
-                    ? """{"access_token":"fixture-access<&","refresh_token":"fixture-refresh<&","expires_in":3600}"""
-                    : """{"error_description":"fixture-private-upstream-error"}""", Encoding.UTF8, "application/json"),
+                Content = new StringContent(ResponseJson(), Encoding.UTF8, "application/json"),
             };
         }
     }

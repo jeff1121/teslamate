@@ -9,19 +9,24 @@ public sealed class FleetOptions
     public const string SessionClaim = "tesla-oauth-session";
     private readonly byte[] _operatorKeyHash;
 
-    private FleetOptions(string clientId, string clientSecret, Uri redirectUri, string audience, string operatorKey)
+    private FleetOptions(string clientId, string clientSecret, Uri redirectUri, string region, string audience,
+        string operatorKey, bool includeLocation)
     {
         ClientId = clientId;
         ClientSecret = clientSecret;
         RedirectUri = redirectUri;
+        Region = region;
         Audience = audience;
+        IncludeLocation = includeLocation;
         _operatorKeyHash = SHA256.HashData(Encoding.UTF8.GetBytes(operatorKey));
     }
 
     public string ClientId { get; }
     public string ClientSecret { get; }
     public Uri RedirectUri { get; }
+    public string Region { get; }
     public string Audience { get; }
+    public bool IncludeLocation { get; }
 
     public static FleetOptions Load(IConfiguration configuration)
     {
@@ -51,13 +56,19 @@ public sealed class FleetOptions
             throw new InvalidOperationException("請使用獨立的隨機操作者金鑰（32–128 字元，僅英數、-、_）。");
         }
 
-        var audience = (section["Region"] ?? "na").Trim() switch
+        var region = (section["Region"] ?? "na").Trim();
+        var audience = region switch
         {
             "na" => "https://fleet-api.prd.na.vn.cloud.tesla.com",
             "eu" => "https://fleet-api.prd.eu.vn.cloud.tesla.com",
             _ => throw new InvalidOperationException("TeslaOAuth__Region 只接受 na 或 eu。"),
         };
-        return new FleetOptions(Required("ClientId"), Required("ClientSecret"), redirect, audience, key);
+        if (!bool.TryParse(section["IncludeLocation"] ?? "true", out var includeLocation))
+        {
+            throw new InvalidOperationException("TeslaOAuth__IncludeLocation 只接受 true 或 false。");
+        }
+        return new FleetOptions(Required("ClientId"), Required("ClientSecret"), redirect, region, audience, key,
+            includeLocation);
     }
 
     public static int ReadPort(IConfiguration configuration)
