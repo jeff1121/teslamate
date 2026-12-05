@@ -9,6 +9,20 @@
       class="box"
       as={:tokens}
     >
+      <p id="fleet-region" class="mb-2">
+        {gettext("Fleet API region: %{region}", region: @fleet_region)}
+      </p>
+      <p
+        id="fleet-client-status"
+        class={["mb-4", !@client_id_configured? && "notification is-warning"]}
+      >
+        <%= if @client_id_configured? do %>
+          {gettext("Fleet Client ID is configured.")}
+        <% else %>
+          {gettext("Set TESLA_FLEET_CLIENT_ID and restart TeslaMate before signing in.")}
+        <% end %>
+      </p>
+
       <%= if @error do %>
         <div class="notification is-danger">
           Error: {@error}
@@ -77,11 +91,7 @@
               if(@signing_in, do: "is-loading")
             ],
             disabled:
-              if @token == "" do
-                !@changeset.valid?
-              else
-                false
-              end,
+              !@client_id_configured? or @signing_in or (@token == "" and !@changeset.valid?),
             phx_disable_with: gettext("Saving...")
           )}
         </div>

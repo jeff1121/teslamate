@@ -2,6 +2,7 @@ defmodule TeslaMateWeb.SignInLive.Index do
   use TeslaMateWeb, :live_view
 
   import Core.Dependency, only: [call: 3]
+  alias TeslaApi.Config
   alias TeslaMate.{Auth, Api}
 
   require Logger
@@ -15,6 +16,8 @@ defmodule TeslaMateWeb.SignInLive.Index do
       page_title: gettext("Sign in"),
       error: nil,
       signing_in: false,
+      fleet_region: Config.region(),
+      client_id_configured?: match?({:ok, _}, TeslaApi.Auth.fetch_client_id()),
       changeset: Auth.change_tokens(),
       token: System.get_env("TOKEN", ""),
       provider: System.get_env("TESLA_AUTH_HOST", "https://auth.tesla.com")
@@ -36,6 +39,9 @@ defmodule TeslaMateWeb.SignInLive.Index do
   # One sign-in at a time: a second one would refresh with the refresh token
   # that the first one rotates out.
   def handle_event("sign_in", _, %{assigns: %{signing_in: true}} = socket), do: {:noreply, socket}
+
+  def handle_event("sign_in", _, %{assigns: %{client_id_configured?: false}} = socket),
+    do: {:noreply, socket}
 
   def handle_event("sign_in", _, socket) do
     tokens = Ecto.Changeset.apply_changes(socket.assigns.changeset)

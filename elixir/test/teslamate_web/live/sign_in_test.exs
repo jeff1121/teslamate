@@ -3,6 +3,8 @@ defmodule TeslaMateWeb.SignInLiveTest do
 
   import TestHelper, only: [eventually: 1]
 
+  alias TeslaApi.Config
+
   defp start_api(name, sign_in) do
     api_name = :"api_#{name}"
 
@@ -11,11 +13,36 @@ defmodule TeslaMateWeb.SignInLiveTest do
     api_name
   end
 
-  # The reply of the API's sign-in comes from the test's :sign_in tag.
+  # 從標籤選擇合成組態與登入回應，不向 Tesla 發送請求。
   setup %{test: name, conn: conn} = context do
+    previous = Application.fetch_env!(:teslamate, Config)
+    client_id = Map.get(context, :client_id, "synthetic-client-id")
+    region = Map.get(context, :fleet_region, "na")
+
+    config =
+      Config.load!(
+        &Map.get(%{"TESLA_FLEET_CLIENT_ID" => client_id, "TESLA_FLEET_REGION" => region}, &1)
+      )
+
+    Application.put_env(:teslamate, Config, config)
+    on_exit(fn -> Application.put_env(:teslamate, Config, previous) end)
+
     api = start_api(name, Map.get(context, :sign_in, :ok))
     conn = put_connect_params(conn, %{api: {ApiMock, api}})
     [conn: conn, api: api]
+  end
+
+  @tag client_id: nil, fleet_region: "eu"
+  test "缺少 Client ID 時顯示區域並阻擋直接送出的事件", %{conn: conn} do
+    assert {:ok, view, _html} = live(conn, "/sign_in")
+    assert has_element?(view, "#fleet-region", "eu")
+    assert has_element?(view, "#fleet-client-status", "TESLA_FLEET_CLIENT_ID")
+
+    params = %{tokens: %{access: "$access", refresh: "$refresh"}}
+    render_change(view, :validate, params)
+    assert has_element?(view, "#tokens button[disabled]")
+    render_submit(view, :sign_in, params)
+    refute_receive {ApiMock, {:sign_in, _tokens}}, 50
   end
 
   defp submit_tokens(conn) do
