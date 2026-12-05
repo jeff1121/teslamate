@@ -28,10 +28,10 @@ defmodule TeslaMate.Vehicles.Vehicle do
               summary_outdated?: false,
               deps: %{},
               task: nil,
-              # Tesla answered 429: no fetch starts until its Retry-After timer
-              # expires, whatever scheduled it. :waiting, or :fetch_deferred once
-              # a fetch fell due meanwhile — it starts at the expiry. nil otherwise.
+              # 遇到限流或 Fleet 計費錯誤後，冷卻期滿才能開始新的抓取。
+              # 期間收到抓取事件會轉為 :fetch_deferred，到期後再執行。
               retry_after: nil,
+              api_backoff: nil,
               import?: false,
               # Interval in ms between periodic position inserts while :online / :charging.
               # Set in init/1; overridable via the :store_position_interval start option (tests).
@@ -69,6 +69,18 @@ defmodule TeslaMate.Vehicles.Vehicle do
   end
 
   @asleep_interval 30
+
+  @fleet_backoff %{
+    payment_required: {3_600, "請檢查 Tesla Developer 的帳單上限與付款方式"},
+    forbidden: {900, "請確認車輛權限與授權範圍"},
+    partner_not_registered: {3_600, "請在此 Fleet 區域完成 Partner 註冊"},
+    incorrect_region: {3_600, "請核對 TESLA_FLEET_REGION"}
+  }
+
+  defguardp is_api_backoff(reason)
+            when is_map_key(@fleet_backoff, reason) or
+                   (is_tuple(reason) and tuple_size(reason) == 2 and
+                      elem(reason, 0) == :too_many_requests)
 
   @drive_timeout_min 15
 
@@ -369,6 +381,11 @@ defmodule TeslaMate.Vehicles.Vehicle do
     {:keep_state_and_data, {:reply, from, {:error, :charging_in_progress}}}
   end
 
+  def handle_event({:call, from}, :suspend_logging, _online, %Data{api_backoff: reason})
+      when not is_nil(reason) do
+    {:keep_state_and_data, {:reply, from, {:error, reason}}}
+  end
+
   def handle_event({:call, from}, :suspend_logging, _online, %Data{car: car} = data) do
     with {:ok, vehicle} <- fetch_strict(car.vin, data.deps),
          :ok <- can_fall_asleep(vehicle, data) do
@@ -397,12 +414,45 @@ defmodule TeslaMate.Vehicles.Vehicle do
          schedule_fetch(suspend_min, :minutes, data)
        ]}
     else
+      {:error, reason} when is_api_backoff(reason) ->
+        {data, actions} = begin_api_backoff(data, reason)
+        {:keep_state, data, [{:reply, from, {:error, reason}} | actions]}
+
       {:error, reason} ->
         {:keep_state_and_data, {:reply, from, {:error, reason}}}
     end
   end
 
   ## Info
+
+  # 手動查詢可能在既有自動請求完成前進入退避，不能讓舊回應重新排短間隔。
+  def handle_event(
+        :info,
+        {ref, _result},
+        _state,
+        %Data{task: %Task{ref: ref}, retry_after: retry} = data
+      )
+      when is_reference(ref) and not is_nil(retry) do
+    {:keep_state, %Data{data | task: nil}}
+  end
+
+  def handle_event(
+        :info,
+        {ref, {:state_check_backoff, reason}},
+        _state,
+        %Data{retry_after: nil} = data
+      )
+      when is_reference(ref) and is_api_backoff(reason) do
+    {data, actions} = begin_api_backoff(data, reason)
+    {:keep_state, data, actions}
+  end
+
+  def handle_event(:info, {ref, {:state_check_backoff, _reason}}, _state, %Data{})
+      when is_reference(ref),
+      do: :keep_state_and_data
+
+  def handle_event(:info, {ref, :state_check_unchanged}, _state, %Data{}) when is_reference(ref),
+    do: :keep_state_and_data
 
   def handle_event(:info, {ref, fetch_result}, state, %Data{task: %Task{ref: ref}} = data)
       when is_reference(ref) do
@@ -537,12 +587,8 @@ defmodule TeslaMate.Vehicles.Vehicle do
            publish_changes()
          ]}
 
-      {:ok, %Vehicle{state: state} = vehicle} ->
-        Logger.warning(
-          "Error / unknown vehicle state #{inspect(state)}\n\n#{inspect(vehicle, pretty: true)}",
-          car_id: data.car.id
-        )
-
+      {:ok, %Vehicle{}} ->
+        Logger.warning("Fleet API 傳回未辨識的車輛狀態", car_id: data.car.id)
         {:keep_state, data, [broadcast_fetch(false), schedule_fetch(data)]}
 
       {:error, :import_complete} when data.import? ->
@@ -602,15 +648,12 @@ defmodule TeslaMate.Vehicles.Vehicle do
          [broadcast_fetch(false), broadcast_summary(), schedule_fetch(30, data)]}
 
       {:error, :too_many_requests, retry_after} ->
-        Logger.error("Too many request / Retry after #{retry_after} seconds", car_id: data.car.id)
+        {data, actions} = begin_api_backoff(data, {:too_many_requests, retry_after})
+        {:keep_state, data, actions}
 
-        {:keep_state, %Data{data | retry_after: :waiting},
-         [
-           broadcast_fetch(false),
-           broadcast_summary(),
-           {{:timeout, :retry_after}, fetch_timeout(retry_after, :seconds, data), :retry_after},
-           schedule_fetch(retry_after, data)
-         ]}
+      {:error, reason} when is_map_key(@fleet_backoff, reason) ->
+        {data, actions} = begin_api_backoff(data, reason)
+        {:keep_state, data, actions}
 
       {:error, reason} ->
         Logger.error("Error / #{inspect(reason)}", car_id: data.car.id)
@@ -1018,11 +1061,24 @@ defmodule TeslaMate.Vehicles.Vehicle do
     :keep_state_and_data
   end
 
+  def handle_event(:internal, :fetch_state, _state, %Data{retry_after: retry_after})
+      when retry_after in [:waiting, :fetch_deferred],
+      do: :keep_state_and_data
+
   def handle_event(:internal, :fetch_state, _state, %Data{car: car} = data) do
     Task.async(fn ->
-      with {:ok, %Vehicle{state: state} = vehicle} when is_binary(state) <-
-             call(data.deps.api, :get_vehicle, [car.eid]) do
-        {String.to_existing_atom(state), vehicle}
+      case call(data.deps.api, :get_vehicle, [car.vin]) do
+        {:ok, %Vehicle{state: state} = vehicle} when state in ["offline", "asleep"] ->
+          {String.to_existing_atom(state), vehicle}
+
+        {:error, :too_many_requests, seconds} ->
+          {:state_check_backoff, {:too_many_requests, seconds}}
+
+        {:error, reason} when is_api_backoff(reason) ->
+          {:state_check_backoff, reason}
+
+        _other ->
+          :state_check_unchanged
       end
     end)
 
@@ -1063,12 +1119,11 @@ defmodule TeslaMate.Vehicles.Vehicle do
   ### Retry-After
 
   def handle_event({:timeout, :retry_after}, :retry_after, _state, %Data{} = data) do
-    case data.retry_after do
-      :fetch_deferred ->
-        {:keep_state, %Data{data | retry_after: nil}, {:next_event, :internal, :fetch}}
+    resumed = %Data{data | retry_after: nil, api_backoff: nil}
 
-      :waiting ->
-        {:keep_state, %Data{data | retry_after: nil}}
+    case data.retry_after do
+      :fetch_deferred -> {:keep_state, resumed, {:next_event, :internal, :fetch}}
+      :waiting -> {:keep_state, resumed}
     end
   end
 
@@ -1824,7 +1879,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
     Summary.into(ReadModel.base(data.shown), %{
       state: state,
       since: data.last_state_change,
-      healthy?: healthy?(data.car.id),
+      healthy?: not Map.has_key?(@fleet_backoff, data.api_backoff) and healthy?(data.car.id),
       shown: ReadModel.shown(data.shown, data.car.settings.use_streaming_api),
       polled?: ReadModel.polled?(data.shown),
       car: data.car,
@@ -2495,6 +2550,27 @@ defmodule TeslaMate.Vehicles.Vehicle do
     do: Keyword.fetch!(date_opts(vehicle, data), :date)
 
   defp parse_timestamp(ts), do: DateTime.from_unix!(ts, :millisecond)
+
+  defp begin_api_backoff(data, {:too_many_requests, seconds} = reason) do
+    Logger.error("Fleet API 限流；等待 #{seconds} 秒", car_id: data.car.id)
+    wait_for_api(data, reason, seconds)
+  end
+
+  defp begin_api_backoff(data, reason) do
+    {seconds, message} = Map.fetch!(@fleet_backoff, reason)
+    Logger.warning("Fleet API #{reason}；#{message}，等待 #{seconds} 秒", car_id: data.car.id)
+    wait_for_api(data, reason, seconds)
+  end
+
+  defp wait_for_api(%Data{} = data, reason, seconds) do
+    {%Data{data | retry_after: :waiting, api_backoff: reason},
+     [
+       broadcast_fetch(false),
+       broadcast_summary(),
+       {{:timeout, :retry_after}, fetch_timeout(seconds, :seconds, data), :retry_after},
+       schedule_fetch(seconds, data)
+     ]}
+  end
 
   defp schedule_fetch(%Data{} = data), do: schedule_fetch(10, :seconds, data)
 

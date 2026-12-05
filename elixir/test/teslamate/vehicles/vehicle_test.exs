@@ -19,6 +19,46 @@ defmodule TeslaMate.Vehicles.VehicleTest do
       assert_receive {ApiMock, {:get_vehicle_with_state, "1000"}}
     end
 
+    for reason <- [:payment_required, :forbidden, :partner_not_registered, :incorrect_region] do
+      @tag :capture_log
+      @tag failure: reason
+      test "Fleet #{reason} 的長退避不會被手動請求繞過", %{test: name, failure: reason} do
+        :ok =
+          start_vehicle(name, [{:error, reason}],
+            observe_requests: true,
+            settings: %{use_streaming_api: false}
+          )
+
+        assert_receive {ApiMock, {:get_vehicle, "1000"}}
+        assert_receive {:pubsub, {:broadcast, _, _, %Summary{healthy: false}}}
+        assert GenStateMachine.call(name, :suspend_logging) == {:error, reason}
+        refute_receive {ApiMock, {_action, "1000"}}, 120
+      end
+    end
+
+    @tag :capture_log
+    test "手動查詢遇到限流後，再次請求不會接觸上游", %{test: name} do
+      timestamp = DateTime.utc_now() |> DateTime.to_unix(:millisecond)
+      online = {:ok, online_event(timestamp)}
+      events = [online, online, {:error, :too_many_requests, 900}]
+
+      :ok =
+        start_vehicle(name, events,
+          observe_requests: true,
+          settings: %{use_streaming_api: false},
+          deps_clock: Vehicle.Clock.Real
+        )
+
+      assert_receive {ApiMock, {:get_vehicle, "1000"}}
+      assert_receive {ApiMock, {:get_vehicle_with_state, "1000"}}
+      assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
+
+      assert GenStateMachine.call(name, :suspend_logging) == {:error, {:too_many_requests, 900}}
+      assert_receive {ApiMock, {:get_vehicle_with_state, "1000"}}
+      assert GenStateMachine.call(name, :suspend_logging) == {:error, {:too_many_requests, 900}}
+      refute_received {ApiMock, {_action, "1000"}}
+    end
+
     test "does not fetch again after an import completes", %{test: name} do
       parent = self()
 
