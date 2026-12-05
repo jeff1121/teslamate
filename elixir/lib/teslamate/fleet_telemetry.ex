@@ -19,8 +19,8 @@ defmodule TeslaMate.FleetTelemetry do
 
     children =
       if telemetry.enabled do
-        transport = Keyword.get(opts, :connection, Tortoise311.Connection)
-        [Session.registry_spec(), {Connection, transport}]
+        client = Keyword.get(opts, :connection, Tortoise311.Connection)
+        [Session.registry_spec(), {Connection, client}]
       else
         []
       end

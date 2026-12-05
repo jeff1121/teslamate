@@ -6,6 +6,8 @@ defmodule TeslaMate.FleetTelemetry.Connection do
   @moduledoc false
   use GenServer
 
+  require Logger
+
   alias TeslaApi.Config
   alias TeslaApi.Config.Telemetry
   alias TeslaMate.FleetTelemetry.MqttHandler
@@ -14,19 +16,19 @@ defmodule TeslaMate.FleetTelemetry.Connection do
   # 一般斷線由 Tortoise311 重連；TLS 或程序錯誤則在此退避，不能拖垮 REST。
   @restart_delay :timer.seconds(30)
 
-  def start_link(transport), do: GenServer.start_link(__MODULE__, transport)
+  def start_link(client), do: GenServer.start_link(__MODULE__, client)
 
   @impl true
-  def init(transport) do
+  def init(client) do
     Process.flag(:trap_exit, true)
     client_id = "tm-fleet-" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
-    {:ok, {transport, client_id, nil}, {:continue, :connect}}
+    {:ok, {client, client_id, nil}, {:continue, :connect}}
   end
 
   @impl true
-  def handle_continue(:connect, {transport, client_id, nil} = state) do
-    case start_connection(transport, client_id) do
-      {:ok, pid} -> {:noreply, {transport, client_id, pid}}
+  def handle_continue(:connect, {client, client_id, nil} = state) do
+    case start_connection(client, client_id) do
+      {:ok, pid} -> {:noreply, {client, client_id, pid}}
       :error -> retry(state)
     end
   end
@@ -34,8 +36,8 @@ defmodule TeslaMate.FleetTelemetry.Connection do
   @impl true
   def handle_info(:connect, {_, _, nil} = state), do: handle_continue(:connect, state)
 
-  def handle_info({:EXIT, pid, _reason}, {transport, client_id, pid}) do
-    retry({transport, client_id, nil})
+  def handle_info({:EXIT, pid, _reason}, {client, client_id, pid}) do
+    retry({client, client_id, nil})
   end
 
   def handle_info({:EXIT, _pid, _reason}, state), do: {:noreply, state}
@@ -49,16 +51,17 @@ defmodule TeslaMate.FleetTelemetry.Connection do
   def terminate(_reason, _state), do: :ok
 
   defp retry(state) do
+    Logger.warning("Fleet Telemetry 訂閱端已停止，30 秒後重試；請確認 broker 與 TLS 設定。")
     Process.send_after(self(), :connect, @restart_delay)
     {:noreply, state}
   end
 
   # 監督樹的 child spec 不攜帶認證資料，也不轉送上游的啟動錯誤。
-  defp start_connection(transport, client_id) do
+  defp start_connection(client, client_id) do
     config = Config.telemetry()
     base = config.topic_base
 
-    case transport.start_link(
+    case client.start_link(
            client_id: client_id,
            user_name: config.username,
            password: config.password,

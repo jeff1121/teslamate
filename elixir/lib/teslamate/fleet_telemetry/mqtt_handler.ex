@@ -39,7 +39,7 @@ defmodule TeslaMate.FleetTelemetry.MqttHandler do
     base =
       args
       |> Keyword.get(:topic_base, "telemetry")
-      |> String.split("/", trim: true)
+      |> String.split("/")
 
     {:ok, %{base: base, track_connection?: Keyword.get(args, :track_connection, false)}}
   end

@@ -12,23 +12,35 @@ defmodule TeslaMate.FleetTelemetry.SupervisorTest do
   defmodule ConnectionStub do
     use GenServer
 
-    def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
+    def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+    def connection(status), do: GenServer.call(__MODULE__, {:connection, status})
+    def subscriptions, do: GenServer.call(__MODULE__, :subscriptions)
 
     @impl true
     def init(opts) do
       {handler, args} = Keyword.fetch!(opts, :handler)
       {:ok, state} = handler.init(args)
       {:ok, state} = handler.connection(:up, state)
-      {:ok, state}
+      {:ok, {handler, state, Keyword.fetch!(opts, :subscriptions)}}
     end
+
+    @impl true
+    def handle_call({:connection, status}, _from, {handler, state, subscriptions}) do
+      {:ok, state} = handler.connection(status, state)
+      {:reply, :ok, {handler, state, subscriptions}}
+    end
+
+    def handle_call(:subscriptions, _from, {_handler, _state, subscriptions} = state),
+      do: {:reply, subscriptions, state}
   end
 
-  setup do
+  setup tags do
     previous = for key <- [Config, :mqtt], do: {key, Application.fetch_env(:teslamate, key)}
 
     env = %{
       "FLEET_TELEMETRY_ENABLED" => "true",
       "FLEET_TELEMETRY_MQTT_HOST" => "broker.example.invalid",
+      "FLEET_TELEMETRY_TOPIC_BASE" => Map.get(tags, :topic_base, "telemetry"),
       "TESLA_FLEET_CLIENT_ID" => "synthetic-id"
     }
 
@@ -56,6 +68,34 @@ defmodule TeslaMate.FleetTelemetry.SupervisorTest do
     assert {:ok, _pid} = Session.start_link(vin: vin, receiver: &send(owner, &1), window_ms: 5)
     publish(vin, "VehicleSpeed", "42")
     assert_receive %Data{speed: 42}
+  end
+
+  @tag topic_base: "/garage/telemetry"
+  test "訂閱與派送使用完全相同的主題前綴，斷線時更新訂閱端狀態" do
+    TestHelper.eventually(fn -> assert FleetTelemetry.connected?() end)
+
+    assert [
+             {"/garage/telemetry/+/v/+", 1},
+             {"/garage/telemetry/+/connectivity", 1},
+             {"/garage/telemetry/+/errors/+", 1}
+           ] = ConnectionStub.subscriptions()
+
+    owner = self()
+    vin = "TEST-VIN-GARAGE"
+    assert {:ok, _pid} = Session.start_link(vin: vin, receiver: &send(owner, &1), window_ms: 5)
+    assert {:ok, state} = MqttHandler.init(topic_base: "/garage/telemetry")
+
+    assert {:ok, ^state} =
+             MqttHandler.handle_message(["", "garage", "telemetry", vin, "v", "Soc"], "73", state)
+
+    assert_receive %Data{soc: 73}
+
+    assert :ok = ConnectionStub.connection(:down)
+    refute FleetTelemetry.connected?()
+    assert :ok = ConnectionStub.connection(:up)
+    assert FleetTelemetry.connected?()
+    assert :ok = ConnectionStub.connection(:terminated)
+    refute FleetTelemetry.connected?()
   end
 
   test "遙測只透過已登入的 VIN 接收；無定位權限仍可收到其他觀測" do
