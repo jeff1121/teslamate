@@ -26,10 +26,12 @@ Alternatively, you can use a reverse proxy (such as Traefik, Apache2 or Caddy) w
    ```yml title="docker-compose.yml"
    services:
      teslamate:
-       image: teslamate/teslamate:latest
+       image: "${TESLAMATE_IMAGE:?請指定已驗證的 TeslaMate 映像}"
        restart: always
        environment:
          - ENCRYPTION_KEY=secretkey #replace with a secure key to encrypt your Tesla API tokens
+         - TESLA_FLEET_CLIENT_ID=${TESLA_FLEET_CLIENT_ID:-}
+         - TESLA_FLEET_REGION=${TESLA_FLEET_REGION:-na}
          - DATABASE_USER=teslamate
          - DATABASE_PASS=password #insert your secure database password!
          - DATABASE_NAME=teslamate
@@ -53,7 +55,7 @@ Alternatively, you can use a reverse proxy (such as Traefik, Apache2 or Caddy) w
          - teslamate-db:/var/lib/postgresql
 
      grafana:
-       image: teslamate/grafana:latest
+       image: "${GRAFANA_IMAGE:?請指定已驗證的 Grafana 映像}"
        restart: always
        environment:
          - DATABASE_USER=teslamate
@@ -82,19 +84,30 @@ Alternatively, you can use a reverse proxy (such as Traefik, Apache2 or Caddy) w
      mosquitto-data:
    ```
 
-2. **Choose a secure encryption key** that will be used to encrypt your Tesla API tokens (insert as `ENCRYPTION_KEY`).
-3. **Choose your secure database password** and insert it at every occurrence of `DATABASE_PASS` and `POSTGRES_PASSWORD`
-4. Start the docker containers with `docker compose up`. To run the containers in the background add the `-d` flag:
+2. 在 Compose 檔旁建立本機 `.env`，填入已為部署提交建置並通過成品掃描的映像。不要改用上游 `latest`。若要直接從儲存庫建置，請改用根目錄 `docker-compose.yml` 和 `QuickStart.md`，不要覆蓋原檔。
+
+   ```plaintext title=".env"
+   TESLAMATE_IMAGE=
+   GRAFANA_IMAGE=
+   TESLA_FLEET_CLIENT_ID=
+   TESLA_FLEET_REGION=na
+   ```
+
+   要記錄車輛，先完成 [Fleet 應用程式、Partner 註冊與帳單設定](../configuration/api.md#tesla-fleet-api)，填入相符的 Client ID 和區域。只匯入舊資料時可不填 Client ID。不要在這份檔案放取權杖工具的 Client Secret、Access Token 或 Refresh Token，也不要將檔案提交到 Git。
+
+3. 在 Compose 檔設定安全的 `ENCRYPTION_KEY`，並在 `DATABASE_PASS` 和 `POSTGRES_PASSWORD` 填入一致的強密碼。
+4. 確認 Compose 組態，再啟動純 Fleet REST 部署。此範例不啟用 Fleet Telemetry：
 
    ```bash
+   docker compose config --quiet
    docker compose up -d
    ```
 
 ## Usage
 
-1. [Generate an access and refresh token](tokens.md)
-2. Open the web interface [http://your-ip-address:4000](http://localhost:4000)
-3. Enter the access and refresh token on the sign-in page
+1. [取得同一應用程式核發的 Fleet 權杖](tokens.md)。
+2. 在可信的區域網路開啟 TeslaMate，例如 [http://localhost:4000](http://localhost:4000)。
+3. 將 Access Token 和 Refresh Token 貼到 TeslaMate 登入頁。
 4. The Grafana dashboards are available at [http://your-ip-address:3000](http://localhost:3000). Log in with the default user `admin` (initial password `admin`) and enter a secure password.
 5. In the TeslaMate web interface, go to _Settings → URLs_ and set the _Web App_ and _Dashboards_ URLs, so the links between TeslaMate and Grafana work in both directions.
 
