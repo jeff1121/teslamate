@@ -117,8 +117,8 @@ defmodule TeslaMate.Vehicles.VehicleTest do
           settings: %{use_streaming_api: false}
         )
 
-      assert_receive {:insert_position, %Car{}, %{latitude: 0.0, longitude: 0.0}}
-      assert_receive {:start_charging_process, %Car{}, %{latitude: 0.0, longitude: 0.0}, _opts}
+      assert_receive {:insert_position, %Car{}, %{latitude: +0.0, longitude: +0.0}}
+      assert_receive {:start_charging_process, %Car{}, %{latitude: +0.0, longitude: +0.0}, _opts}
       assert_receive {:complete_charging_process, %TeslaMate.Log.ChargingProcess{}}
       refute_received {:insert_position, _, _}
     end

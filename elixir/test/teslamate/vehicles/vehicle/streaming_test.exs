@@ -753,9 +753,8 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
       assert capture_log(@log_opts, fn ->
                stream(name, %{shift_state: "D", time: DateTime.add(now, -1, :millisecond)})
 
-               # The drive fields are older than the poll's; its charge state is
-               # dated 0, so the frame's battery level is the newest. The poll's
-               # position (0.0) stays: the stale frame's 42.1 must not replace it.
+               # 串流幀的駕駛資料比輪詢舊，但輪詢的充電狀態時間是 0，
+               # 所以電量採用較新的串流幀；位置仍保留輪詢的 0.0，不被舊幀的 42.1 覆蓋。
                assert_receive {:pubsub,
                                {:broadcast, _, _,
                                 %Summary{
