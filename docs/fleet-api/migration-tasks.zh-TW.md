@@ -18,10 +18,12 @@
 
 - [x] 主 Compose 明列 Fleet Client ID、區域、進階主機／連線池、輪詢與對外 MQTT 發布選項；不轉送整份環境檔或 `Tesla-oauth` Client Secret。更新快速入門、部署說明、網站文件與範本。
 - [x] 交付[實車端到端簽核清單](real-car-signoff.zh-TW.md)，所有實車結果預設未測。
-- [ ] 在同一最終提交驗證 .NET 建置及測試、Elixir 嚴格編譯、`mix ci`、Dialyzer 與 Grafana SQL。
-- [ ] 驗證 Compose 預設、`telemetry` profile、認證覆寫檔；只做 `config --quiet`，不啟動容器。
-- [ ] 全庫 `treefmt`、typos、REUSE、網站建置及指定 Owners／Proxy 執行路徑靜態檢查。
-- [ ] 比對 CodeQL、OSV、Trivy 與本機基線；區分既存與新增通報，未掃描項目不記為通過。
+- [x] 以 `7ac24913` 為驗證快照：.NET 建置 0 警告／0 錯誤、23 項測試；Elixir 嚴格編譯通過、`mix ci` 1284 項、Dialyzer 0 項，Grafana SQL 10 項。資料庫遷移與 Grafana 儀表板檔不變。
+- [x] Compose 預設、`telemetry` profile、認證覆寫檔皆通過 `config --quiet`；以合成環境核對必需的 Fleet 鍵確實傳入 TeslaMate，沒有傳入代理權杖或 `Tesla-oauth` Client Secret。未啟動容器。
+- [x] 全庫 `treefmt`、typos、REUSE 與 Docusaurus 本機建置通過，未發佈網站。`elixir/lib/` 和 `elixir/config/` 指定 Owners／Proxy／WebSocket 路徑無匹配。Rust 離線測試 11 項、Clippy 通過；workflow 離線 zizmor 無未抑制通報（14 筆抑制）。
+- [x] 本機 CodeQL 的 Actions、JavaScript、Rust 各 0 項；以相同離線基線比對，OSV 既有 2 項、Trivy 既有相依 1 項及設定 4 項，均無新增。這是原始碼與相依設定的比較，不表示沒有既存問題。
+
+本機未啟動 Docker 引擎，**未建置或掃描 TeslaMate／Grafana 完整成品映像**，也未上傳 SARIF。實際部署前仍需在部署提交的遠端 CI 查驗成品。本次另有已確認的官方 Fleet Telemetry 映像安全門檻，不隨原始碼驗證通過而解除。
 
 ## #14 第二部分：由操作者簽核
 
