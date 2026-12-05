@@ -65,44 +65,16 @@ defmodule TeslaApi.Usage do
   defp schedule_report, do: Process.send_after(self(), :report, @report_interval)
 
   defp observation({:ok, %Tesla.Env{status: status, headers: headers}}) do
-    {status_class(status), rate_limits(headers)}
+    {status_class(status), TeslaApi.RateLimit.summary(headers)}
   end
 
   defp observation(_result), do: {:transport_error, %{}}
 
   defp status_class(status) when status in 200..299, do: :success
   defp status_class(status) when status in 300..399, do: :redirect
+  defp status_class(402), do: :payment_required
+  defp status_class(429), do: :too_many_requests
   defp status_class(status) when status in 400..499, do: :client_error
   defp status_class(status) when status in 500..599, do: :server_error
   defp status_class(_status), do: :other
-
-  # 只保留已知標頭的安全數字；不保存任意 bucket 名稱或同一回應的其他欄位。
-  defp rate_limits(headers) do
-    Enum.reduce(headers, %{}, fn
-      {name, value}, acc when is_binary(name) and is_binary(value) and byte_size(value) <= 20 ->
-        with true <- String.valid?(name) and String.valid?(value),
-             kind when not is_nil(kind) <- rate_kind(String.downcase(name)),
-             {number, ""} when number >= 0 <- Integer.parse(String.trim(value)) do
-          Map.update(acc, kind, number, &stricter_limit(kind, number, &1))
-        else
-          _ -> acc
-        end
-
-      _header, acc ->
-        acc
-    end)
-  end
-
-  defp rate_kind("ratelimit-" <> name) do
-    cond do
-      name == "limit" or String.ends_with?(name, "-limit") -> :limit
-      name == "remaining" or String.ends_with?(name, "-remaining") -> :remaining
-      name == "reset" or String.ends_with?(name, "-reset") -> :reset
-      true -> nil
-    end
-  end
-
-  defp rate_kind(_name), do: nil
-  defp stricter_limit(:reset, left, right), do: max(left, right)
-  defp stricter_limit(_kind, left, right), do: min(left, right)
 end

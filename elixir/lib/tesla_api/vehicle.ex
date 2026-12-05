@@ -1,6 +1,6 @@
 defmodule TeslaApi.Vehicle do
   alias __MODULE__.State.{Charge, Climate, Drive, VehicleConfig, VehicleState}
-  alias TeslaApi.{Auth, Error, Usage}
+  alias TeslaApi.{Auth, Error, RateLimit, Usage}
 
   @type t :: %__MODULE__{}
 
@@ -219,7 +219,7 @@ defmodule TeslaApi.Vehicle do
          _opts
        ) do
     # 保留既有的額度用盡退避，並尊重上游指定的更長等待時間。
-    error(:too_many_requests, env, max(900, retry_after(env.headers)))
+    error(:too_many_requests, env, max(900, RateLimit.retry_after(env.headers)))
   end
 
   defp handle_response({:ok, %Tesla.Env{status: 403, body: body} = env}, opts) do
@@ -231,7 +231,7 @@ defmodule TeslaApi.Vehicle do
   end
 
   defp handle_response({:ok, %Tesla.Env{status: 429, headers: headers} = env}, _opts) do
-    error(:too_many_requests, env, retry_after(headers))
+    error(:too_many_requests, env, RateLimit.retry_after(headers))
   end
 
   defp handle_response({:ok, %Tesla.Env{status: status} = env}, _opts) when status in 200..299,
@@ -247,57 +247,6 @@ defmodule TeslaApi.Vehicle do
   defp handle_response({:error, _reason}, _opts) do
     {:error, %Error{reason: :unknown}}
   end
-
-  defp retry_after(headers) do
-    now = System.system_time(:second)
-
-    delays =
-      for {key, value} <- headers,
-          is_binary(key) and is_binary(value),
-          kind = retry_header_kind(String.downcase(key)),
-          delay = delay_seconds(value, now, kind),
-          do: delay
-
-    Enum.max(delays, fn -> 300 end)
-  end
-
-  defp retry_header_kind("retry-after"), do: :delay
-  defp retry_header_kind("ratelimit-reset"), do: :reset
-
-  defp retry_header_kind("ratelimit-" <> bucket) do
-    if String.ends_with?(bucket, "-reset"), do: :reset
-  end
-
-  defp retry_header_kind(_key), do: nil
-
-  defp delay_seconds(value, now, kind) when byte_size(value) <= 128 do
-    value = String.trim(value)
-
-    case Integer.parse(value) do
-      # Reset 也有使用 Unix 秒時間點的回應；Retry-After 的數字一律是等候秒數。
-      {unix, ""} when kind == :reset and unix >= 1_000_000_000 -> valid_delay(unix - now)
-      {seconds, ""} -> valid_delay(seconds)
-      _ -> http_date_delay(value, now)
-    end
-  rescue
-    _ in [ArgumentError, FunctionClauseError] -> nil
-  end
-
-  defp delay_seconds(_value, _now, _kind), do: nil
-
-  defp http_date_delay(value, now) do
-    with {_, _} = datetime <- :httpd_util.convert_request_date(String.to_charlist(value)),
-         {:ok, datetime} <- NaiveDateTime.from_erl(datetime) do
-      seconds = datetime |> DateTime.from_naive!("Etc/UTC") |> DateTime.to_unix()
-      valid_delay(seconds - now)
-    else
-      _ -> nil
-    end
-  end
-
-  # 不採用無法安全轉成排程時間的異常值；零秒也避免無間隔重試。
-  defp valid_delay(seconds) when seconds in 0..2_147_483_647, do: max(1, seconds)
-  defp valid_delay(_seconds), do: nil
 
   defp location_denied?(%{} = body) do
     code =

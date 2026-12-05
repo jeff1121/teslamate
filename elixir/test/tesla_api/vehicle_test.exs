@@ -259,8 +259,9 @@ defmodule TeslaApi.VehicleTest do
     end
   end
 
-  test "用量摘要只保存端點、狀態類別與可辨識的限流數值" do
+  test "用量摘要區分限流狀態並以等待秒數呈現重設資訊" do
     start_supervised!(TeslaApi.Usage)
+    reset_at = System.system_time(:second) + 130
 
     reply = fn %Tesla.Env{} = env ->
       %Tesla.Env{
@@ -270,7 +271,7 @@ defmodule TeslaApi.VehicleTest do
             {"RateLimit-Data-Limit", "60"},
             {"RateLimit-Data-Remaining", "10"},
             {"RateLimit-Other-Remaining", "4"},
-            {"RateLimit-Data-Reset", "130"},
+            {"RateLimit-Data-Reset", Integer.to_string(reset_at)},
             {"RateLimit-Unknown-Remaining", "synthetic-header-marker"}
           ],
           body: %{"error" => "synthetic-response-marker"}
@@ -284,11 +285,12 @@ defmodule TeslaApi.VehicleTest do
 
     snapshot = TeslaApi.Usage.snapshot()
 
-    assert snapshot == %{
-             counts: %{{:vehicle, :client_error} => 1},
-             rate_limits: %{vehicle: %{limit: 60, remaining: 4, reset: 130}}
-           }
+    assert %{
+             counts: %{{:vehicle, :too_many_requests} => 1},
+             rate_limits: %{vehicle: %{limit: 60, remaining: 4, reset: wait}}
+           } = snapshot
 
+    assert wait in 128..130
     refute inspect(snapshot) =~ "synthetic-"
     refute inspect(snapshot) =~ @vin
   end
