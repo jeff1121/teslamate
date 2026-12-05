@@ -18,8 +18,21 @@ defmodule TeslaMate.FleetTelemetry.MqttHandler do
 
   alias TeslaMate.FleetTelemetry.Session
 
+  @registry TeslaMate.FleetTelemetry.Registry
+  @broker_key :broker
+
   # 單筆訊號只有數字、字串或座標物件；超過此大小的負載直接丟棄。
   @max_payload_bytes 16_384
+
+  @doc false
+  def connected? do
+    case Registry.lookup(@registry, @broker_key) do
+      [{pid, nil}] -> Process.alive?(pid)
+      [] -> false
+    end
+  rescue
+    ArgumentError -> false
+  end
 
   @impl true
   def init(args) do
@@ -28,8 +41,22 @@ defmodule TeslaMate.FleetTelemetry.MqttHandler do
       |> Keyword.get(:topic_base, "telemetry")
       |> String.split("/", trim: true)
 
-    {:ok, %{base: base}}
+    {:ok, %{base: base, track_connection?: Keyword.get(args, :track_connection, false)}}
   end
+
+  @impl true
+  def connection(:up, %{track_connection?: true} = state) do
+    # 登記隨 MQTT controller 退出而清除，異常終止也不會留下已連線狀態。
+    _ = Registry.register(@registry, @broker_key, nil)
+    {:ok, state}
+  end
+
+  def connection(:down, %{track_connection?: true} = state) do
+    Registry.unregister(@registry, @broker_key)
+    {:ok, state}
+  end
+
+  def connection(_status, state), do: {:ok, state}
 
   @impl true
   def handle_message(topic, payload, %{base: base} = state)
