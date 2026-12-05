@@ -113,6 +113,13 @@ defmodule TeslaMate.Api do
     end
   end
 
+  @doc "回傳目前登入的 Fleet 區域與定位授權，不傳回權杖或原始 claims。"
+  def fleet_authorization(name \\ @name) do
+    with {:ok, %Auth{} = auth} <- fetch_auth(name) do
+      {:ok, %{region: auth.region, location?: Auth.has_scope?(auth, "vehicle_location")}}
+    end
+  end
+
   def sign_in(name \\ @name, %Tokens{} = tokens) do
     case fetch_auth(name) do
       {:error, :not_signed_in} -> GenServer.call(name, {:sign_in, tokens}, @timeout)

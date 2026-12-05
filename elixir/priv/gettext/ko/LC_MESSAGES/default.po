@@ -81,7 +81,7 @@ msgid "Home"
 msgstr "홈"
 
 #: lib/teslamate_web/live/car_live/index.html.heex:22
-#: lib/teslamate_web/live/settings_live/index.ex:24
+#: lib/teslamate_web/live/settings_live/index.ex:26
 #: lib/teslamate_web/live/settings_live/index.html.heex:4
 #: lib/teslamate_web/templates/layout/root.html.heex:123
 #, elixir-autogen, elixir-format
@@ -113,17 +113,17 @@ msgstr "절전 중"
 msgid "unavailable"
 msgstr "사용불가"
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:364
+#: lib/teslamate_web/live/settings_live/index.html.heex:458
 #, elixir-autogen, elixir-format
 msgid "Length"
 msgstr "거리"
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:379
+#: lib/teslamate_web/live/settings_live/index.html.heex:473
 #, elixir-autogen, elixir-format
 msgid "Temperature"
 msgstr "온도"
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:361
+#: lib/teslamate_web/live/settings_live/index.html.heex:455
 #, elixir-autogen, elixir-format
 msgid "Units"
 msgstr "단위"
@@ -148,7 +148,7 @@ msgstr "지오펜스 \"%{name}\" 가 생성되었습니다."
 msgid "Geo-Fences"
 msgstr "지오펜스"
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:75
+#: lib/teslamate_web/live/settings_live/index.html.heex:160
 #, elixir-autogen, elixir-format
 msgid "Idle Time Before Trying to Sleep"
 msgstr "절전 전 유휴시간"
@@ -179,23 +179,23 @@ msgstr "저장"
 
 #: lib/teslamate_web/live/charge_live/cost.html.heex:173
 #: lib/teslamate_web/live/geofence_live/form.html.heex:148
-#: lib/teslamate_web/live/signin_live/index.html.heex:85
+#: lib/teslamate_web/live/signin_live/index.html.heex:91
 #, elixir-autogen, elixir-format
 msgid "Saving..."
 msgstr "저장 중..."
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:54
+#: lib/teslamate_web/live/settings_live/index.html.heex:139
 #, elixir-autogen, elixir-format
 msgid "Time to Try Sleeping"
 msgstr "절전 시도 시간"
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:65
-#: lib/teslamate_web/live/settings_live/index.html.heex:88
+#: lib/teslamate_web/live/settings_live/index.html.heex:150
+#: lib/teslamate_web/live/settings_live/index.html.heex:173
 #, elixir-autogen, elixir-format
 msgid "min"
 msgstr "분"
 
-#: lib/teslamate_web/live/signin_live/index.ex:88
+#: lib/teslamate_web/live/signin_live/index.ex:112
 #, elixir-autogen, elixir-format
 msgid "Signed in successfully"
 msgstr "로그인 성공"
@@ -247,12 +247,12 @@ msgstr "거리 (예상)"
 msgid "for"
 msgstr "경과시간"
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:100
+#: lib/teslamate_web/live/settings_live/index.html.heex:185
 #, elixir-autogen, elixir-format
 msgid "Requirements"
 msgstr "필수요구사항"
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:108
+#: lib/teslamate_web/live/settings_live/index.html.heex:193
 #, elixir-autogen, elixir-format
 msgid "Vehicle must be locked"
 msgstr "차량문은 모두 잠겨있어야 합니다."
@@ -267,22 +267,22 @@ msgstr "거리 (정규계산)"
 msgid "Charger Power"
 msgstr "충전기 전력"
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:275
+#: lib/teslamate_web/live/settings_live/index.html.heex:369
 #, elixir-autogen, elixir-format
 msgid "Preferred Range"
 msgstr "선호하는 계산방법"
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:271
+#: lib/teslamate_web/live/settings_live/index.html.heex:365
 #, elixir-autogen, elixir-format
 msgid "Range"
 msgstr "거리"
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:283
+#: lib/teslamate_web/live/settings_live/index.html.heex:377
 #, elixir-autogen, elixir-format
 msgid "ideal"
 msgstr "이상적인 거리"
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:284
+#: lib/teslamate_web/live/settings_live/index.html.heex:378
 #, elixir-autogen, elixir-format
 msgid "rated"
 msgstr "정규계산된 거리"
@@ -292,7 +292,7 @@ msgstr "정규계산된 거리"
 msgid "Range (ideal)"
 msgstr "거리 (이상적)"
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:274
+#: lib/teslamate_web/live/settings_live/index.html.heex:368
 #, elixir-autogen, elixir-format
 msgid "The car's estimate of remaining range is based on a fixed energy consumption in Wh/km. The Wh/km factor is determined by Tesla and is not country specific whereas the rated range is based on regulatory tests in the different markets for that vehicle."
 msgstr "차량의 잔여거리 추정치는 고정 에너지 소비량(Wh/km)을 기준으로합니다. Wh/km 계수는 Tesla에 의해 결정되며 국가별로 다르지 않지만 정규 거리는 해당 차량의 다른 시장에서 규제 테스트를 기반으로합니다."
@@ -323,7 +323,7 @@ msgid "Outside Temperature"
 msgstr "실외 온도"
 
 #: lib/teslamate_web/live/car_live/summary.html.heex:484
-#: lib/teslamate_web/live/settings_live/index.html.heex:459
+#: lib/teslamate_web/live/settings_live/index.html.heex:553
 #, elixir-autogen, elixir-format
 msgid "Version"
 msgstr "소프트웨어 버전"
@@ -343,30 +343,29 @@ msgstr "잠금 해제"
 msgid "Remaining Time"
 msgstr "남은 시간"
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:434
+#: lib/teslamate_web/live/settings_live/index.html.heex:528
 #: lib/teslamate_web/templates/layout/root.html.heex:95
 #, elixir-autogen, elixir-format
 msgid "Dashboards"
 msgstr "대시보드"
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:412
+#: lib/teslamate_web/live/settings_live/index.html.heex:506
 #, elixir-autogen, elixir-format
 msgid "URLs"
 msgstr "접속주소"
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:301
-#: lib/teslamate_web/live/settings_live/index.html.heex:415
+#: lib/teslamate_web/live/settings_live/index.html.heex:395
+#: lib/teslamate_web/live/settings_live/index.html.heex:509
 #, elixir-autogen, elixir-format
 msgid "Web App"
 msgstr "웹 애플리케이션"
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:33
-#: lib/teslamate_web/live/settings_live/index.html.heex:143
+#: lib/teslamate_web/live/settings_live/index.html.heex:118
 #, elixir-autogen, elixir-format
 msgid "Enabled"
 msgstr "활성화"
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:49
+#: lib/teslamate_web/live/settings_live/index.html.heex:134
 #, elixir-autogen, elixir-format
 msgid "Sleep Mode"
 msgstr "절전모드"
@@ -377,7 +376,7 @@ msgid "Geo-fence \"%{name}\" updated"
 msgstr "지오펜스 \"%{name}\" 가 업데이트 되었습니다."
 
 #: lib/teslamate_web/live/car_live/summary.ex:157
-#: lib/teslamate_web/live/settings_live/index.ex:164
+#: lib/teslamate_web/live/settings_live/index.ex:173
 #, elixir-autogen, elixir-format
 msgid "An error occurred"
 msgstr "오류가 발생하였습니다"
@@ -424,17 +423,17 @@ msgstr "저장완료!"
 msgid "Fetching vehicle data ..."
 msgstr "차량데이터를 가져오는 중입니다."
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:316
+#: lib/teslamate_web/live/settings_live/index.html.heex:410
 #, elixir-autogen, elixir-format
 msgid "Addresses"
 msgstr "주소"
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:297
+#: lib/teslamate_web/live/settings_live/index.html.heex:391
 #, elixir-autogen, elixir-format
 msgid "Language"
 msgstr "언어"
 
-#: lib/teslamate_web/live/settings_live/index.ex:234
+#: lib/teslamate_web/live/settings_live/index.ex:299
 #, elixir-autogen, elixir-format
 msgid "There was a problem retrieving data from OpenStreetMap. Please try again later."
 msgstr "OpenStreetMap 데이터 검색 중 문제가 발생했습니다. 다시 시도해주세요."
@@ -462,23 +461,23 @@ msgstr "가져오기"
 msgid "Time zone"
 msgstr "시간대"
 
-#: lib/teslamate_web/live/signin_live/index.ex:15
-#: lib/teslamate_web/live/signin_live/index.html.heex:71
+#: lib/teslamate_web/live/signin_live/index.ex:16
+#: lib/teslamate_web/live/signin_live/index.html.heex:82
 #, elixir-autogen, elixir-format
 msgid "Sign in"
 msgstr "로그인"
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:121
+#: lib/teslamate_web/live/settings_live/index.html.heex:206
 #, elixir-autogen, elixir-format
 msgid "Charge cost"
 msgstr "충전비용"
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:124
+#: lib/teslamate_web/live/settings_live/index.html.heex:209
 #, elixir-autogen, elixir-format
 msgid "Free Supercharging"
 msgstr "무료 수퍼차징"
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:179
+#: lib/teslamate_web/live/settings_live/index.html.heex:273
 #, elixir-autogen, elixir-format
 msgid "General Settings"
 msgstr "일반설정"
@@ -531,22 +530,17 @@ msgstr "계속"
 msgid "Mileage"
 msgstr "누적주행거리"
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:140
-#, elixir-autogen, elixir-format
-msgid "Streaming API"
-msgstr "스트리밍 API"
-
-#: lib/teslamate_web/live/settings_live/index.html.heex:484
+#: lib/teslamate_web/live/settings_live/index.html.heex:578
 #, elixir-autogen, elixir-format
 msgid "Documentation"
 msgstr "참고문서"
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:474
+#: lib/teslamate_web/live/settings_live/index.html.heex:568
 #, elixir-autogen, elixir-format
 msgid "GitHub"
 msgstr "깃허브"
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:469
+#: lib/teslamate_web/live/settings_live/index.html.heex:563
 #: lib/teslamate_web/templates/layout/root.html.heex:190
 #, elixir-autogen, elixir-format
 msgid "Update available"
@@ -573,35 +567,20 @@ msgstr "분당"
 msgid "Software Update available (%{version})"
 msgstr "소프트웨어 업데이트 가능 (%{version})"
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:502
+#: lib/teslamate_web/live/settings_live/index.html.heex:596
 #, elixir-autogen, elixir-format
 msgid "Sign out"
 msgstr "로그아웃"
 
-#: lib/teslamate_web/live/signin_live/index.html.heex:20
+#: lib/teslamate_web/live/signin_live/index.html.heex:43
 #, elixir-autogen, elixir-format
 msgid "Access Token"
 msgstr "엑세스 토큰"
 
-#: lib/teslamate_web/live/signin_live/index.html.heex:36
+#: lib/teslamate_web/live/signin_live/index.html.heex:62
 #, elixir-autogen, elixir-format
 msgid "Refresh Token"
 msgstr "리프레시 토큰"
-
-#: lib/teslamate_web/live/signin_live/index.ex:63
-#, elixir-autogen, elixir-format
-msgid "Tokens are invalid"
-msgstr "토큰이 잘못되었습니다."
-
-#: lib/teslamate_web/live/signin_live/index.html.heex:100
-#, elixir-autogen, elixir-format
-msgid "Obtaining tokens through the Tesla API requires programming experience or a 3rd-party service. Information can be found %{here}."
-msgstr "Tesla API 토큰을 얻으러면 프로그래밍 경험이나 서드파티 서비스가 필요합니다. 관련된 정보는 %{here}에서 찾을 수 있습니다."
-
-#: lib/teslamate_web/live/signin_live/index.html.heex:93
-#, elixir-autogen, elixir-format
-msgid "here"
-msgstr "이곳"
 
 #: lib/teslamate_web/live/car_live/summary.ex:154
 #, elixir-autogen, elixir-format
@@ -628,7 +607,7 @@ msgstr "현재 사용하고 있는 암호화키는 자동으로 생성되었으�
 msgid "To ensure that your <strong>Tesla API tokens are stored securely</strong>, an encryption key must be provided to TeslaMate via the <code>ENCRYPTION_KEY</code> environment variable. Otherwise, a <strong>login will be required after every restart</strong>."
 msgstr "<strong>Tesla API 토큰을 안전하게 저장</strong>하려면 하나의 암호화 키가 <code>ENCRYPTION_KEY</code> 환경 변수를 통해 TeslaMate로 제공되어야 합니다. 그렇지 않으면 <strong>TeslaMate를 재시작할 때마다 다시 로그인</strong>해야 합니다."
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:394
+#: lib/teslamate_web/live/settings_live/index.html.heex:488
 #, elixir-autogen, elixir-format
 msgid "Tire Pressure"
 msgstr "공기압"
@@ -648,22 +627,17 @@ msgstr "애견 모드가 켜져있습니다."
 msgid "Expected Finish Time"
 msgstr "예상 종료 시간"
 
-#: lib/teslamate_web/live/signin_live/index.html.heex:60
-#, elixir-autogen, elixir-format, fuzzy
-msgid "You are using the API key (%{token}) provided by %{url}. It will allow your TeslaMate to access the official Tesla Fleet API and Tesla Telemetry streaming."
-msgstr "%{url} 에서 제공한 API 키 (%{token}) 를 사용하고 있습니다. 이 키를 통해 TeslaMate는 공식 Tesla Fleet API 및 Tesla 텔레메트리 스트리밍에 액세스할 수 있습니다."
-
-#: lib/teslamate_web/live/settings_live/index.html.heex:30
+#: lib/teslamate_web/live/settings_live/index.html.heex:115
 #, elixir-autogen, elixir-format
 msgid "Data Collection"
 msgstr "데이터 컬렉션"
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:159
+#: lib/teslamate_web/live/settings_live/index.html.heex:253
 #, elixir-autogen, elixir-format
 msgid "Battery"
 msgstr "배터리"
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:162
+#: lib/teslamate_web/live/settings_live/index.html.heex:256
 #, elixir-autogen, elixir-format
 msgid "LFP Battery"
 msgstr "LFP 배터리"
@@ -678,27 +652,27 @@ msgstr "감시모드"
 msgid "View car location on Google Maps"
 msgstr "구글지도에서 현재 차량위치 보기"
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:339
+#: lib/teslamate_web/live/settings_live/index.html.heex:433
 #, elixir-autogen, elixir-format
 msgid "Appearance"
 msgstr ""
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:348
+#: lib/teslamate_web/live/settings_live/index.html.heex:442
 #, elixir-autogen, elixir-format
 msgid "Dark"
 msgstr ""
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:347
+#: lib/teslamate_web/live/settings_live/index.html.heex:441
 #, elixir-autogen, elixir-format
 msgid "Follow System"
 msgstr ""
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:346
+#: lib/teslamate_web/live/settings_live/index.html.heex:440
 #, elixir-autogen, elixir-format
 msgid "Light"
 msgstr ""
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:336
+#: lib/teslamate_web/live/settings_live/index.html.heex:430
 #, elixir-autogen, elixir-format
 msgid "Theme"
 msgstr ""
@@ -856,17 +830,17 @@ msgstr ""
 msgid "VIN %{vin}"
 msgstr ""
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:185
+#: lib/teslamate_web/live/settings_live/index.html.heex:279
 #, elixir-autogen, elixir-format
 msgid "Car Order"
 msgstr ""
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:216
+#: lib/teslamate_web/live/settings_live/index.html.heex:310
 #, elixir-autogen, elixir-format
 msgid "Move down"
 msgstr ""
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:202
+#: lib/teslamate_web/live/settings_live/index.html.heex:296
 #, elixir-autogen, elixir-format
 msgid "Move up"
 msgstr ""
@@ -876,7 +850,7 @@ msgstr ""
 msgid "Data collection is disabled for the known vehicles, or they are no longer in your Tesla account."
 msgstr ""
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:238
+#: lib/teslamate_web/live/settings_live/index.html.heex:332
 #, elixir-autogen, elixir-format
 msgid "Fetches the vehicle list from your Tesla account once and starts logging for vehicles that are not logged yet. Running loggers are not interrupted."
 msgstr ""
@@ -902,7 +876,7 @@ msgid "No vehicle was found when TeslaMate started. Once your vehicle shows up i
 msgstr ""
 
 #: lib/teslamate_web/live/car_live/index.html.heex:41
-#: lib/teslamate_web/live/settings_live/index.html.heex:257
+#: lib/teslamate_web/live/settings_live/index.html.heex:351
 #, elixir-autogen, elixir-format
 msgid "Reload vehicles"
 msgstr ""
@@ -922,12 +896,12 @@ msgstr ""
 msgid "The Tesla API rate limit was exceeded while fetching the vehicles. Please wait a few minutes before reloading."
 msgstr ""
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:243
+#: lib/teslamate_web/live/settings_live/index.html.heex:337
 #, elixir-autogen, elixir-format
 msgid "Vehicle list"
 msgstr ""
 
-#: lib/teslamate_web/live/settings_live/index.html.heex:232
+#: lib/teslamate_web/live/settings_live/index.html.heex:326
 #, elixir-autogen, elixir-format
 msgid "Vehicles"
 msgstr ""
@@ -947,12 +921,163 @@ msgstr ""
 msgid "Free software under the AGPL-3.0-or-later, with ABSOLUTELY NO WARRANTY; you may redistribute it under its terms"
 msgstr ""
 
-#: lib/teslamate_web/live/signin_live/index.ex:67
-#, elixir-autogen, elixir-format
-msgid "Token refresh failed: %{reason}"
-msgstr ""
-
-#: lib/teslamate_web/live/signin_live/index.ex:75
+#: lib/teslamate_web/live/signin_live/index.ex:72
 #, elixir-autogen, elixir-format
 msgid "Sign in failed, see the logs for details"
+msgstr ""
+
+#: lib/teslamate_web/live/signin_live/index.ex:95
+#, elixir-autogen, elixir-format
+msgid "Complete Partner registration in this Fleet region before signing in."
+msgstr ""
+
+#: lib/teslamate_web/live/settings_live/index.html.heex:241
+#, elixir-autogen, elixir-format
+msgid "Configure Fleet Telemetry and set FLEET_TELEMETRY_ENABLED before enabling it for a vehicle."
+msgstr ""
+
+#: lib/teslamate_web/live/settings_live/index.html.heex:86
+#, elixir-autogen, elixir-format
+msgid "Counts reset when TeslaMate restarts and are not Tesla billing totals. Wait is the number of seconds reported when the response arrived, not a countdown."
+msgstr ""
+
+#: lib/teslamate_web/live/settings_live/index.html.heex:228
+#, elixir-autogen, elixir-format
+msgid "Enable for this vehicle"
+msgstr ""
+
+#: lib/teslamate_web/live/settings_live/index.html.heex:63
+#, elixir-autogen, elixir-format
+msgid "Endpoint"
+msgstr ""
+
+#: lib/teslamate_web/live/settings_live/index.html.heex:9
+#, elixir-autogen, elixir-format
+msgid "Fleet API"
+msgstr ""
+
+#: lib/teslamate_web/live/signin_live/index.html.heex:13
+#, elixir-autogen, elixir-format
+msgid "Fleet API region: %{region}"
+msgstr ""
+
+#: lib/teslamate_web/live/settings_live/index.html.heex:58
+#, elixir-autogen, elixir-format
+msgid "Fleet API usage and rate limits"
+msgstr ""
+
+#: lib/teslamate_web/live/signin_live/index.html.heex:20
+#, elixir-autogen, elixir-format
+msgid "Fleet Client ID is configured."
+msgstr ""
+
+#: lib/teslamate_web/live/settings_live/index.html.heex:225
+#, elixir-autogen, elixir-format
+msgid "Fleet Telemetry"
+msgstr ""
+
+#: lib/teslamate_web/live/settings_live/index.html.heex:13
+#, elixir-autogen, elixir-format
+msgid "Fleet Telemetry is connected to its MQTT broker."
+msgstr ""
+
+#: lib/teslamate_web/live/settings_live/index.html.heex:17
+#, elixir-autogen, elixir-format
+msgid "Fleet Telemetry is disabled. Vehicles use Fleet REST polling."
+msgstr ""
+
+#: lib/teslamate_web/live/settings_live/index.html.heex:15
+#, elixir-autogen, elixir-format
+msgid "Fleet Telemetry is enabled but not connected to its MQTT broker."
+msgstr ""
+
+#: lib/teslamate_web/live/settings_live/index.html.heex:22
+#, elixir-autogen, elixir-format
+msgid "Fleet token region: %{region}"
+msgstr ""
+
+#: lib/teslamate_web/live/settings_live/index.html.heex:67
+#, elixir-autogen, elixir-format
+msgid "Limit"
+msgstr ""
+
+#: lib/teslamate_web/live/settings_live/index.html.heex:52
+#, elixir-autogen, elixir-format
+msgid "Location is denied for this vehicle. Its other Fleet data will continue to be logged."
+msgstr ""
+
+#: lib/teslamate_web/live/settings_live/index.html.heex:38
+#, elixir-autogen, elixir-format
+msgid "Location permission is missing. Vehicles will continue logging without location data."
+msgstr ""
+
+#: lib/teslamate_web/live/settings_live/index.html.heex:43
+#, elixir-autogen, elixir-format
+msgid "No Fleet token is loaded."
+msgstr ""
+
+#: lib/teslamate_web/live/settings_live/index.html.heex:68
+#, elixir-autogen, elixir-format
+msgid "Remaining"
+msgstr ""
+
+#: lib/teslamate_web/live/settings_live/index.html.heex:64
+#, elixir-autogen, elixir-format
+msgid "Requests"
+msgstr ""
+
+#: lib/teslamate_web/live/signin_live/index.html.heex:32
+#, elixir-autogen, elixir-format
+msgid "Run the bundled Tesla-oauth tool with your own Fleet application. Copy the Access Token and Refresh Token from its one-time result and paste them here."
+msgstr ""
+
+#: lib/teslamate_web/live/signin_live/index.ex:77
+#: lib/teslamate_web/live/signin_live/index.html.heex:22
+#, elixir-autogen, elixir-format
+msgid "Set TESLA_FLEET_CLIENT_ID and restart TeslaMate before signing in."
+msgstr ""
+
+#: lib/teslamate_web/live/settings_live/index.html.heex:30
+#, elixir-autogen, elixir-format
+msgid "The Fleet token does not grant vehicle_location."
+msgstr ""
+
+#: lib/teslamate_web/live/settings_live/index.html.heex:28
+#, elixir-autogen, elixir-format
+msgid "The Fleet token grants vehicle_location."
+msgstr ""
+
+#: lib/teslamate_web/live/signin_live/index.html.heex:28
+#, elixir-autogen, elixir-format
+msgid "The bundled Tesla-oauth tool supports na and eu. For cn, use Tesla's official authorization flow and paste both Fleet tokens here."
+msgstr ""
+
+#: lib/teslamate_web/live/signin_live/index.ex:84
+#, elixir-autogen, elixir-format
+msgid "These tokens are for a different Fleet region. Check TESLA_FLEET_REGION and authorize again."
+msgstr ""
+
+#: lib/teslamate_web/live/signin_live/index.ex:90
+#, elixir-autogen, elixir-format
+msgid "These tokens lack vehicle_device_data. Authorize that permission and get new tokens."
+msgstr ""
+
+#: lib/teslamate_web/live/signin_live/index.ex:98
+#, elixir-autogen, elixir-format
+msgid "Token refresh failed. Check your Fleet application settings and try again."
+msgstr ""
+
+#: lib/teslamate_web/live/signin_live/index.ex:80
+#, elixir-autogen, elixir-format
+msgid "Tokens are invalid. Get a new pair from the same Fleet application."
+msgstr ""
+
+#: lib/teslamate_web/live/settings_live/index.html.heex:69
+#, elixir-autogen, elixir-format
+msgid "Wait at response (s)"
+msgstr ""
+
+#: lib/teslamate_web/live/settings_live/index.html.heex:23
+#, elixir-autogen, elixir-format
+msgid "not reported"
 msgstr ""

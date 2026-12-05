@@ -1,9 +1,138 @@
 defmodule TeslaMateWeb.SettingsLiveTest do
-  use TeslaMateWeb.ConnCase
+  use TeslaMateWeb.ConnCase, async: false
 
-  alias TeslaMate.{Settings, Locations, Repo}
+  alias TeslaApi.{Config, Usage}
+  alias TeslaMate.{Api, Settings, Locations, Repo}
+  alias TeslaMate.Auth.Tokens
+  alias TeslaMate.FleetTelemetry.{MqttHandler, Session}
+  alias TeslaMate.Vehicles.Vehicle
+  alias TeslaMate.Vehicles.Vehicle.Summary
 
   import TestHelper, only: [decimal: 1]
+
+  defp configure_telemetry(enabled, client_id \\ :keep) do
+    previous = Application.fetch_env!(:teslamate, Config)
+    client_id = if client_id == :keep, do: previous.client_id, else: client_id
+    telemetry = %{previous.telemetry | enabled: enabled, host: "broker.example.invalid"}
+
+    Application.put_env(:teslamate, Config, %{
+      previous
+      | telemetry: telemetry,
+        client_id: client_id
+    })
+
+    on_exit(fn -> Application.put_env(:teslamate, Config, previous) end)
+  end
+
+  defp restore_fleet_token(scopes) do
+    # 這些權杖是合成資料；未設定 Client ID，因此不會送出更新請求。
+    token = FleetJWT.build(%{"aud" => [FleetJWT.eu()], "ou_code" => "EU", "scp" => scopes})
+    auth = :settings_test_auth
+
+    start_supervised!(
+      {AuthMock,
+       name: auth, pid: self(), tokens: %Tokens{access: token, refresh: "synthetic-refresh"}}
+    )
+
+    start_supervised!({Api, auth: {AuthMock, auth}})
+    token
+  end
+
+  @tag :capture_log
+  test "設定呈現已連接的 broker、權杖區域、無定位與用量資訊", %{conn: conn} do
+    configure_telemetry(true, nil)
+    token = restore_fleet_token(["vehicle_device_data"])
+
+    start_supervised!(Session.registry_spec())
+    assert {:ok, state} = MqttHandler.init(track_connection: true)
+    assert {:ok, _} = MqttHandler.connection(:up, state)
+
+    start_supervised!(Usage)
+    Usage.observe({:ok, %Tesla.Env{status: 402}}, :vehicle_data)
+
+    Usage.observe(
+      {:ok,
+       %Tesla.Env{status: 429, headers: [{"ratelimit-remaining", "8"}, {"ratelimit-reset", "30"}]}},
+      :vehicle_data
+    )
+
+    Usage.snapshot()
+
+    assert {:ok, view, html} = live(conn, "/settings")
+    assert has_element?(view, "#fleet-telemetry-status", "connected to its MQTT broker")
+    assert has_element?(view, "#fleet-token-region", "eu")
+    assert has_element?(view, "#fleet-location-access", "vehicle_location")
+    assert has_element?(view, "#fleet-location-warning", "continue logging without location data")
+    assert has_element?(view, "#fleet-usage-vehicle_data [data-status=payment_required]", "1")
+    assert has_element?(view, "#fleet-usage-vehicle_data [data-status=too_many_requests]", "1")
+    assert has_element?(view, "#fleet-usage-vehicle_data [data-field=remaining]", "8")
+    assert has_element?(view, "#fleet-usage-vehicle_data [data-field=reset]", "30")
+    refute html =~ token
+
+    assert {:ok, translated, _html} = live(conn, "/settings?locale=zh_Hant")
+    assert has_element?(translated, "table[aria-describedby=fleet-usage-help] th", "請求數")
+    assert has_element?(translated, "table[aria-describedby=fleet-usage-help] th", "剩餘額度")
+  end
+
+  @tag :capture_log
+  test "車輛遭拒定位時只提醒該車，不誤報帳號或其他車輛", %{conn: conn} do
+    configure_telemetry(false, nil)
+    restore_fleet_token(["vehicle_device_data", "vehicle_location"])
+    blocked = car_fixture(%{vin: "SYNTHETIC-SHARED-CAR"})
+    other = car_fixture(%{eid: 43, vid: 43, vin: "SYNTHETIC-OTHER-CAR"})
+    time = DateTime.to_unix(DateTime.utc_now(), :millisecond)
+
+    online =
+      TeslaMate.VehicleCase.online_event(time, drive_state: %{latitude: nil, longitude: nil})
+
+    start_supervised!(
+      {ApiMock,
+       name: :settings_shared_car_api,
+       pid: self(),
+       events: [
+         {:ok, %TeslaApi.Vehicle{state: "online"}},
+         {:error, :location_access_denied},
+         {:ok, online}
+       ]}
+    )
+
+    :ok = Vehicle.subscribe_to_summary(blocked.id)
+    start_supervised!({Vehicle, car: blocked, deps_api: {ApiMock, :settings_shared_car_api}})
+    assert_receive %Summary{state: :online, latitude: nil, longitude: nil}
+
+    assert {:ok, blocked_view, _html} = live(conn, "/settings?car=#{blocked.id}")
+    assert has_element?(blocked_view, "#fleet-location-access", "grants vehicle_location")
+
+    assert has_element?(
+             blocked_view,
+             "#fleet-vehicle-location-warning",
+             "denied for this vehicle"
+           )
+
+    refute has_element?(blocked_view, "#fleet-location-warning")
+
+    assert {:ok, other_view, _html} = live(conn, "/settings?car=#{other.id}")
+    assert has_element?(other_view, "#fleet-location-access", "grants vehicle_location")
+    refute has_element?(other_view, "#fleet-vehicle-location-warning")
+  end
+
+  test "全域遙測停用時不覆寫單車設定，仍可調整純 REST 休眠時間", %{conn: conn} do
+    configure_telemetry(false)
+    car = car_fixture(settings: %{use_streaming_api: true, free_supercharging: false})
+    assert {:ok, view, _html} = live(conn, "/settings")
+
+    assert has_element?(view, "#fleet-telemetry-status", "Fleet Telemetry is disabled")
+    assert has_element?(view, "#car_settings_#{car.id}_use_streaming_api[disabled][checked]")
+    assert has_element?(view, "#car_settings_#{car.id}_suspend_min")
+
+    render_change(view, :change, %{
+      "car_settings_#{car.id}" => %{use_streaming_api: false, free_supercharging: true}
+    })
+
+    assert [settings] = Settings.get_car_settings()
+    assert settings.use_streaming_api
+    assert settings.free_supercharging
+  end
 
   describe "units" do
     test "unit of length: shows 'km' by default", %{conn: conn} do
@@ -528,10 +657,12 @@ defmodule TeslaMateWeb.SettingsLiveTest do
       assert Floki.find(html, ".car-order-row") == []
     end
 
-    test "hides most of the sleep mode settings if streaming is enabled", %{conn: conn} do
+    test "全域與單車遙測都啟用時使用遙測的休眠設定", %{conn: conn} do
+      configure_telemetry(true)
       car = car_fixture(settings: %{use_streaming_api: true})
 
-      assert {:ok, _view, html} = live(conn, "/settings")
+      assert {:ok, view, html} = live(conn, "/settings")
+      assert has_element?(view, "#fleet-telemetry-status", "enabled but not connected")
       html = Floki.parse_document!(html)
 
       assert [] = Floki.find(html, "#car_settings_#{car.id}_suspend_min")
@@ -601,6 +732,8 @@ defmodule TeslaMateWeb.SettingsLiveTest do
     end
 
     test "reacts to change events", %{conn: conn} do
+      configure_telemetry(true)
+
       car =
         car_fixture(
           settings: %{
@@ -668,7 +801,7 @@ defmodule TeslaMateWeb.SettingsLiveTest do
       assert [settings] = Settings.get_car_settings()
       assert settings.free_supercharging == true
 
-      ## Streaming API
+      ## Fleet Telemetry 選項
 
       assert [] ==
                html
@@ -867,8 +1000,11 @@ defmodule TeslaMateWeb.SettingsLiveTest do
   describe "sign-out" do
     import Mock
 
-    test "tba", %{conn: conn} do
-      with_mocks [{TeslaMate.Api, [], signed_in?: fn -> true end, sign_out: fn -> :ok end}] do
+    test "登出後回到車輛列表", %{conn: conn} do
+      with_mock TeslaMate.Api, [:passthrough],
+        signed_in?: fn -> true end,
+        fleet_authorization: fn -> {:ok, %{region: "na", location?: true}} end,
+        sign_out: fn -> :ok end do
         assert {:ok, view, _html} = live(conn, "/settings")
 
         view

@@ -2,6 +2,7 @@ defmodule TeslaMateWeb.SignInLive.Index do
   use TeslaMateWeb, :live_view
 
   import Core.Dependency, only: [call: 3]
+  alias TeslaApi.Config
   alias TeslaMate.{Auth, Api}
 
   require Logger
@@ -15,39 +16,37 @@ defmodule TeslaMateWeb.SignInLive.Index do
       page_title: gettext("Sign in"),
       error: nil,
       signing_in: false,
-      changeset: Auth.change_tokens(),
-      token: System.get_env("TOKEN", ""),
-      provider: System.get_env("TESLA_AUTH_HOST", "https://auth.tesla.com")
+      fleet_region: Config.region(),
+      client_id_configured?: match?({:ok, _}, TeslaApi.Auth.fetch_client_id()),
+      changeset: Auth.change_tokens()
     }
 
     {:ok, assign(socket, assigns)}
   end
 
+  # 只在提交時驗證；貼入第二個欄位時不重繪，也不重複使用已輪替的權杖。
   @impl true
-  def handle_event("validate", %{"tokens" => tokens}, socket) do
-    changeset =
-      tokens
-      |> Auth.change_tokens()
-      |> Map.put(:action, :update)
-
-    {:noreply, assign(socket, changeset: changeset, error: nil)}
-  end
-
-  # One sign-in at a time: a second one would refresh with the refresh token
-  # that the first one rotates out.
   def handle_event("sign_in", _, %{assigns: %{signing_in: true}} = socket), do: {:noreply, socket}
 
-  def handle_event("sign_in", _, socket) do
-    tokens = Ecto.Changeset.apply_changes(socket.assigns.changeset)
-    api = socket.assigns.api
+  def handle_event("sign_in", _, %{assigns: %{client_id_configured?: false}} = socket),
+    do: {:noreply, socket}
 
-    socket =
-      socket
-      |> assign(signing_in: true)
-      |> start_async(:sign_in, fn -> call(api, :sign_in, [tokens]) end)
+  def handle_event("sign_in", %{"tokens" => attrs}, socket) when is_map(attrs) do
+    case attrs |> Auth.change_tokens() |> Ecto.Changeset.apply_action(:insert) do
+      {:ok, tokens} ->
+        api = socket.assigns.api
 
-    {:noreply, socket}
+        {:noreply,
+         socket
+         |> assign(signing_in: true, error: nil)
+         |> start_async(:sign_in, fn -> call(api, :sign_in, [tokens]) end)}
+
+      {:error, changeset} ->
+        {:noreply, assign(socket, changeset: without_values(changeset), error: nil)}
+    end
   end
+
+  def handle_event("sign_in", _params, socket), do: {:noreply, socket}
 
   @impl true
   def handle_async(:sign_in, {:ok, :ok}, socket) do
@@ -59,22 +58,47 @@ defmodule TeslaMateWeb.SignInLive.Index do
     {:noreply, redirect(socket, to: Routes.car_path(socket, :index))}
   end
 
-  def handle_async(:sign_in, {:ok, {:error, %TeslaApi.Error{reason: :invalid_tokens}}}, socket) do
-    {:noreply, assign(socket, error: gettext("Tokens are invalid"), signing_in: false)}
+  def handle_async(:sign_in, {:ok, {:error, %TeslaApi.Error{reason: reason}}}, socket) do
+    {:noreply, assign(socket, error: sign_in_error(reason), signing_in: false)}
   end
 
-  def handle_async(:sign_in, {:ok, {:error, %TeslaApi.Error{} = e}}, socket) do
-    message = gettext("Token refresh failed: %{reason}", reason: Exception.message(e))
-    {:noreply, assign(socket, error: message, signing_in: false)}
+  def handle_async(:sign_in, {:ok, {:error, _reason}}, socket) do
+    {:noreply, assign(socket, error: sign_in_error(:unknown), signing_in: false)}
   end
 
-  # The exit reason is internal and can span several lines, so it goes to the
-  # log; the tokens in it are redacted by their schema.
-  def handle_async(:sign_in, {:exit, reason}, socket) do
-    Logger.error("Sign in failed: " <> Exception.format_exit(reason))
+  def handle_async(:sign_in, {:exit, _reason}, socket) do
+    # 即使例外不是經過遮蔽的權杖結構，也不寫入原始原因或堆疊。
+    Logger.error("Fleet 登入工作異常結束")
     message = gettext("Sign in failed, see the logs for details")
     {:noreply, assign(socket, error: message, signing_in: false)}
   end
+
+  defp sign_in_error(:missing_client_id),
+    do: gettext("Set TESLA_FLEET_CLIENT_ID and restart TeslaMate before signing in.")
+
+  defp sign_in_error(:invalid_tokens),
+    do: gettext("Tokens are invalid. Get a new pair from the same Fleet application.")
+
+  defp sign_in_error(:incorrect_region),
+    do:
+      gettext(
+        "These tokens are for a different Fleet region. Check TESLA_FLEET_REGION and authorize again."
+      )
+
+  defp sign_in_error(:missing_required_scope),
+    do:
+      gettext(
+        "These tokens lack vehicle_device_data. Authorize that permission and get new tokens."
+      )
+
+  defp sign_in_error(:partner_not_registered),
+    do: gettext("Complete Partner registration in this Fleet region before signing in.")
+
+  defp sign_in_error(_reason),
+    do: gettext("Token refresh failed. Check your Fleet application settings and try again.")
+
+  # 保留驗證狀態與錯誤，但不把權杖放進用來重繪的 socket assigns。
+  defp without_values(changeset), do: %{changeset | changes: %{}, params: nil}
 
   defp get_api(socket) do
     case get_connect_params(socket) do
