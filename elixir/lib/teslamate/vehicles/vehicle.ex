@@ -395,7 +395,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
          :ok <- can_fall_asleep(vehicle, data) do
       Logger.info("Suspending logging [Triggered manually]", car_id: car.id)
 
-      {:ok, _pos} = call(data.deps.log, :insert_position, [car, create_position(vehicle, data)])
+      {:ok, _pos} = insert_position(car, create_position(vehicle, data), data)
 
       suspend_min =
         case {data.car.settings, streaming?(data)} do
@@ -831,10 +831,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
       ) do
     case stream_data do
       %Stream.Data{shift_state: shift_state} when shift_state in ~w(D N R) ->
-        {:ok, _position} =
-          call(data.deps.log, :insert_position, [drv, create_drive_position(stream_data, data)])
-
-        data = drive_position_stored(data, stream_data)
+        data = store_drive_position(drv, stream_data, data)
         vehicle = merge(data.last_response, stream_data)
         now = data.deps.clock.utc_now()
 
@@ -1143,7 +1140,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
     Logger.debug("Storing position ...", car_id: data.car.id)
 
     {:ok, _pos} =
-      call(data.deps.log, :insert_position, [data.car, create_position(data.last_response, data)])
+      insert_position(data.car, create_position(data.last_response, data), data)
 
     {:keep_state_and_data, schedule_position_storing(data)}
   end
@@ -1216,7 +1213,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
         {:ok, %Log.State{start_date: last_state_change}} =
           call(data.deps.log, :start_state, [car, :online, date_opts(vehicle, data)])
 
-        {:ok, _pos} = call(data.deps.log, :insert_position, [car, position])
+        {:ok, _pos} = insert_position(car, position, data)
 
         {car, last_state_change}
       end)
@@ -1306,40 +1303,9 @@ defmodule TeslaMate.Vehicles.Vehicle do
            schedule_fetch(interval, data)
          ]}
 
-      %V{charge_state: %Charge{charging_state: charging_state, battery_level: lvl}}
+      %V{charge_state: %Charge{charging_state: charging_state}}
       when charging_state in ["Starting", "Charging"] ->
-        position = create_position(vehicle, data)
-        address_id = find_address_id(position, data)
-
-        {:ok, cproc} =
-          Repo.transaction(fn ->
-            {:ok, cproc} =
-              call(data.deps.log, :start_charging_process, [
-                data.car,
-                position,
-                [address_id: address_id]
-              ])
-
-            :ok = insert_charge(cproc, vehicle, data)
-
-            cproc
-          end)
-
-        ["Charging", "SOC: #{lvl}%", geofence_name(cproc.geofence)]
-        |> Enum.reject(&is_nil/1)
-        |> Enum.join(" / ")
-        |> Logger.info(car_id: data.car.id)
-
-        :ok = disconnect_stream(data)
-
-        {:next_state, :charging,
-         %Data{
-           data
-           | last_state_change: state_change_date(vehicle, data),
-             last_used: data.deps.clock.utc_now(),
-             stream_pid: nil,
-             current_charging_process: cproc
-         }, [broadcast_summary(), schedule_fetch(5, data), schedule_position_storing(data)]}
+        begin_charging(vehicle, data)
 
       _ ->
         try_to_suspend(vehicle, state, data)
@@ -1399,7 +1365,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
         position = create_position(vehicle, data)
 
         Repo.transaction(fn ->
-          {:ok, _} = call(data.deps.log, :insert_position, [data.car, position])
+          {:ok, _} = insert_position(data.car, position, data)
 
           :ok = insert_charge(cproc, vehicle, data)
 
@@ -1509,26 +1475,29 @@ defmodule TeslaMate.Vehicles.Vehicle do
       has_gained_range? and offline_min >= 5 ->
         unless is_nil(drv), do: timeout_drive(drv, data)
 
-        position = create_position(last, data)
-        address_id = find_address_id(position, data)
+        if position = create_position(last, data) do
+          address_id = find_address_id(position, data)
 
-        {:ok, %Log.ChargingProcess{charge_energy_added: added}} =
-          Repo.transaction(fn ->
-            {:ok, cproc} =
-              call(data.deps.log, :start_charging_process, [
-                data.car,
-                position,
-                [address_id: address_id]
-              ])
+          {:ok, %Log.ChargingProcess{charge_energy_added: added}} =
+            Repo.transaction(fn ->
+              {:ok, cproc} =
+                call(data.deps.log, :start_charging_process, [
+                  data.car,
+                  position,
+                  [address_id: address_id]
+                ])
 
-            :ok = insert_charge(cproc, put_charge_defaults(last), data)
-            :ok = insert_charge(cproc, put_charge_defaults(now), data)
-            {:ok, cproc} = call(data.deps.log, :complete_charging_process, [cproc])
+              :ok = insert_charge(cproc, put_charge_defaults(last), data)
+              :ok = insert_charge(cproc, put_charge_defaults(now), data)
+              {:ok, cproc} = call(data.deps.log, :complete_charging_process, [cproc])
 
-            cproc
-          end)
+              cproc
+            end)
 
-        Logger.info("Vehicle was charged while being offline: #{added} kWh", car_id: data.car.id)
+          Logger.info("Vehicle was charged while being offline: #{added} kWh",
+            car_id: data.car.id
+          )
+        end
 
         {:next_state, :start, reset_activity(%{data | last_used: data.deps.clock.utc_now()}),
          {:next_event, :internal, {:update, {:online, now}}}}
@@ -1587,10 +1556,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
 
     case vehicle do
       %Vehicle{drive_state: %Drive{shift_state: shift_state}} when shift_state in ~w(D N R) ->
-        {:ok, _pos} =
-          call(data.deps.log, :insert_position, [drv, create_drive_position(vehicle, data)])
-
-        data = drive_position_stored(data, vehicle)
+        data = store_drive_position(drv, vehicle, data)
 
         {:keep_state, %{data | last_used: data.deps.clock.utc_now()},
          [broadcast_summary(), schedule_fetch(interval, data)]}
@@ -1600,7 +1566,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
 
         {:ok, %Log.Drive{distance: km, duration_min: min} = drive} =
           Repo.transaction(fn ->
-            {:ok, _pos} = call(data.deps.log, :insert_position, [drv, position])
+            {:ok, _pos} = insert_position(drv, position, data)
 
             {:ok, drive} = call(data.deps.log, :close_drive, [drv])
 
@@ -1800,8 +1766,16 @@ defmodule TeslaMate.Vehicles.Vehicle do
     shown = ReadModel.observe_poll(data.shown, vehicle)
     shown = if position_changed?(shown, data.shown), do: lookup_geofence(shown, data), else: shown
 
-    # Once per poll: for a new position as for a retry
-    lookup_terrain_elevation(shown, data)
+    # 沒有新的有效座標，不為了舊的顯示位置再次查詢海拔。
+    case ReadModel.position(shown) do
+      {lat, lng} ->
+        if valid_location?(vehicle) or not valid_coordinates?(lat, lng),
+          do: lookup_terrain_elevation(shown, data),
+          else: shown
+
+      :unobserved ->
+        shown
+    end
   end
 
   defp observe_frame(%Stream.Data{} = stream_data, %Data{} = data) do
@@ -1825,23 +1799,26 @@ defmodule TeslaMate.Vehicles.Vehicle do
   defp position_changed?(%ReadModel{} = shown, %ReadModel{} = before),
     do: ReadModel.position(shown) != ReadModel.position(before)
 
-  defp lookup_geofence(%ReadModel{} = shown, %Data{deps: deps}) do
+  defp lookup_geofence(%ReadModel{} = shown, %Data{deps: deps, location_denied?: denied?}) do
     case ReadModel.position(shown) do
       :unobserved ->
         shown
 
-      {lat, lng} when is_nil(lat) or is_nil(lng) ->
-        ReadModel.put_geofence(shown, nil)
-
       {lat, lng} ->
-        geofence = call(deps.locations, :find_geofence, [%{latitude: lat, longitude: lng}])
-        ReadModel.put_geofence(shown, geofence)
+        if not denied? and valid_coordinates?(lat, lng) do
+          geofence = call(deps.locations, :find_geofence, [%{latitude: lat, longitude: lng}])
+          ReadModel.put_geofence(shown, geofence)
+        else
+          ReadModel.put_geofence(shown, nil)
+        end
     end
   end
 
   # Looked up only while the terrain elevation does not belong to the shown
   # position. A lookup that cannot answer changes nothing; only a position
   # without terrain data has no elevation.
+  defp lookup_terrain_elevation(%ReadModel{} = shown, %Data{location_denied?: true}), do: shown
+
   defp lookup_terrain_elevation(%ReadModel{} = shown, %Data{car: car}) do
     position = ReadModel.position(shown)
 
@@ -1857,13 +1834,14 @@ defmodule TeslaMate.Vehicles.Vehicle do
     end
   end
 
-  defp put_terrain(shown, {lat, lng} = position) when is_nil(lat) or is_nil(lng),
-    do: ReadModel.put_terrain_elevation(shown, nil, position)
-
   defp put_terrain(shown, {lat, lng} = position) do
-    case @terrain.get_elevation({to_float(lat), to_float(lng)}) do
-      {:ok, elevation} -> ReadModel.put_terrain_elevation(shown, elevation, position)
-      {:error, _reason} -> shown
+    if valid_coordinates?(lat, lng) do
+      case @terrain.get_elevation({to_float(lat), to_float(lng)}) do
+        {:ok, elevation} -> ReadModel.put_terrain_elevation(shown, elevation, position)
+        {:error, _reason} -> shown
+      end
+    else
+      ReadModel.put_terrain_elevation(shown, nil, position)
     end
   end
 
@@ -1885,11 +1863,25 @@ defmodule TeslaMate.Vehicles.Vehicle do
   defp to_float(value), do: value
 
   defp summary(state, %Data{} = data) do
+    shown = ReadModel.shown(data.shown, data.car.settings.use_streaming_api)
+
+    shown =
+      if data.location_denied?,
+        do:
+          Map.merge(shown, %{
+            latitude: nil,
+            longitude: nil,
+            heading: nil,
+            geofence: nil,
+            elevation: nil
+          }),
+        else: shown
+
     Summary.into(ReadModel.base(data.shown), %{
       state: state,
       since: data.last_state_change,
       healthy?: not Map.has_key?(@fleet_backoff, data.api_backoff) and healthy?(data.car.id),
-      shown: ReadModel.shown(data.shown, data.car.settings.use_streaming_api),
+      shown: shown,
       polled?: ReadModel.polled?(data.shown),
       car: data.car,
       driving_status: data.driving_status
@@ -2023,7 +2015,33 @@ defmodule TeslaMate.Vehicles.Vehicle do
 
   defp create_position(source, data, opts \\ [])
 
-  defp create_position(%Vehicle{} = vehicle, %Data{car: car}, opts) do
+  defp create_position(source, %Data{location_denied?: false} = data, opts) do
+    if valid_location?(source), do: build_position(source, data, opts)
+  end
+
+  defp create_position(_source, %Data{}, _opts), do: nil
+
+  defp valid_location?(%Vehicle{drive_state: %Drive{latitude: lat, longitude: lng}}),
+    do: valid_coordinates?(lat, lng)
+
+  defp valid_location?(%Stream.Data{est_lat: lat, est_lng: lng}),
+    do: valid_coordinates?(lat, lng)
+
+  defp valid_location?(_source), do: false
+
+  defp valid_coordinates?(latitude, longitude) do
+    lat = to_float(latitude)
+    lng = to_float(longitude)
+    is_number(lat) and lat >= -90 and lat <= 90 and is_number(lng) and lng >= -180 and lng <= 180
+  end
+
+  # 沒有成對且有效的座標時，不建立位置資料列，也不執行建構位置時的地形查詢。
+  defp insert_position(_owner, nil, %Data{}), do: {:ok, nil}
+
+  defp insert_position(owner, position, %Data{deps: deps}),
+    do: call(deps.log, :insert_position, [owner, position])
+
+  defp build_position(%Vehicle{} = vehicle, %Data{car: car}, opts) do
     position = %{
       date: parse_timestamp(vehicle.drive_state.timestamp),
       latitude: vehicle.drive_state.latitude,
@@ -2065,7 +2083,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
     Map.put(position, :elevation, elevation)
   end
 
-  defp create_position(%Stream.Data{} = stream_data, %Data{}, _opts) do
+  defp build_position(%Stream.Data{} = stream_data, %Data{}, _opts) do
     %{
       date: stream_data.time,
       latitude: stream_data.est_lat,
@@ -2094,6 +2112,12 @@ defmodule TeslaMate.Vehicles.Vehicle do
   defp create_drive_position(%Stream.Data{} = stream_data, %Data{} = data),
     do: create_position(stream_data, data)
 
+  defp store_drive_position(drive, source, %Data{} = data) do
+    position = create_drive_position(source, data)
+    {:ok, _pos} = insert_position(drive, position, data)
+    if position, do: drive_position_stored(data, source), else: data
+  end
+
   defp drive_position_stored(%Data{polls_since_stream_position: n} = data, %Vehicle{}),
     do: %Data{data | polls_since_stream_position: n + 1}
 
@@ -2118,6 +2142,55 @@ defmodule TeslaMate.Vehicles.Vehicle do
       {:error, reason} ->
         Logger.warning("Address not found: #{inspect(reason)}", car_id: data.car.id)
         nil
+    end
+  end
+
+  defp begin_charging(
+         %Vehicle{charge_state: %Charge{battery_level: level}} = vehicle,
+         %Data{} = data
+       ) do
+    case create_position(vehicle, data) do
+      nil ->
+        # 充電歷程必須關聯有效位置；沒有位置時仍持續觀測即時電量與充電狀態。
+        {:next_state, :online, %Data{data | last_used: data.deps.clock.utc_now()},
+         [broadcast_summary(), schedule_fetch(charging_interval(), data)]}
+
+      position ->
+        address_id = find_address_id(position, data)
+
+        {:ok, cproc} =
+          Repo.transaction(fn ->
+            {:ok, cproc} =
+              call(data.deps.log, :start_charging_process, [
+                data.car,
+                position,
+                [address_id: address_id]
+              ])
+
+            :ok = insert_charge(cproc, vehicle, data)
+            cproc
+          end)
+
+        ["Charging", "SOC: #{level}%", geofence_name(cproc.geofence)]
+        |> Enum.reject(&is_nil/1)
+        |> Enum.join(" / ")
+        |> Logger.info(car_id: data.car.id)
+
+        :ok = disconnect_stream(data)
+
+        {:next_state, :charging,
+         %Data{
+           data
+           | last_state_change: state_change_date(vehicle, data),
+             last_used: data.deps.clock.utc_now(),
+             stream_pid: nil,
+             current_charging_process: cproc
+         },
+         [
+           broadcast_summary(),
+           schedule_fetch(charging_interval(), data),
+           schedule_position_storing(data)
+         ]}
     end
   end
 
@@ -2236,7 +2309,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
       :ok ->
         if suspend? do
           {:ok, _pos} =
-            call(data.deps.log, :insert_position, [car, create_position(vehicle, data)])
+            insert_position(car, create_position(vehicle, data), data)
 
           events = [broadcast_summary(), schedule_fetch(suspend_min, :minutes, data)]
 
@@ -2332,11 +2405,11 @@ defmodule TeslaMate.Vehicles.Vehicle do
     {:ok, drive} =
       Repo.transaction(fn ->
         {:ok, drive} = call(deps.log, :start_drive, [car])
-        {:ok, _pos} = call(deps.log, :insert_position, [drive, position])
+        {:ok, _pos} = insert_position(drive, position, data)
         drive
       end)
 
-    data = drive_position_stored(data, source)
+    data = if position, do: drive_position_stored(data, source), else: data
     data = %Data{data | last_state_change: date, last_used: data.deps.clock.utc_now()}
 
     {drive, data}

@@ -36,7 +36,91 @@ defmodule TeslaMate.Vehicles.VehicleTest do
       assert_receive {ApiMock, {:get_vehicle_with_state, "1000"}}
       assert_receive {ApiMock, {:get_vehicle_with_state, "1000", [include_location: false]}}
       assert_receive {ApiMock, {:get_vehicle_with_state, "1000", [include_location: false]}}
-      assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
+
+      assert_receive {:pubsub,
+                      {:broadcast, _, _, %Summary{state: :online, latitude: nil, longitude: nil}}}
+
+      refute_received {:insert_position, _, _}
+    end
+
+    @tag :capture_log
+    test "無座標也能上線與發布電量，不新增位置或查地址", %{test: name} do
+      timestamp = DateTime.utc_now() |> DateTime.to_unix(:millisecond)
+
+      online =
+        online_event(timestamp,
+          drive_state: %{latitude: nil, longitude: nil},
+          charge_state: %{battery_level: 66, timestamp: timestamp}
+        )
+
+      :ok = start_vehicle(name, [{:ok, online}], settings: %{use_streaming_api: false})
+
+      assert_receive {:start_state, %Car{}, :online, date: _}
+
+      assert_receive {:pubsub,
+                      {:broadcast, _, _,
+                       %Summary{state: :online, battery_level: 66, latitude: nil}}}
+
+      refute_received {:insert_position, _, _}
+      refute_received {:find_address, _, _}
+    end
+
+    test "無座標的新充電仍發布電量與狀態，但不建立充電歷程", %{test: name} do
+      timestamp = DateTime.utc_now() |> DateTime.to_unix(:millisecond)
+
+      online =
+        online_event(timestamp,
+          drive_state: %{latitude: nil, longitude: nil},
+          charge_state: %{charging_state: "Charging", battery_level: 66, timestamp: timestamp}
+        )
+
+      :ok =
+        start_vehicle(name, [{:ok, online}],
+          settings: %{use_streaming_api: false},
+          deps_clock: Vehicle.Clock.Real
+        )
+
+      assert_receive {:pubsub,
+                      {:broadcast, _, _, %Summary{charging_state: "Charging", battery_level: 66}}}
+
+      refute_receive {:start_charging_process, _, _, _}
+      refute_received {:find_address, _, _}
+    end
+
+    @tag :capture_log
+    test "缺結束座標時仍完成已建立的充電歷程", %{test: name} do
+      timestamp = DateTime.utc_now() |> DateTime.to_unix(:millisecond)
+
+      charging =
+        online_event(timestamp,
+          charge_state: %{
+            charging_state: "Charging",
+            battery_level: 66,
+            ideal_battery_range: 120,
+            timestamp: timestamp
+          }
+        )
+
+      completed =
+        online_event(timestamp + 1_000,
+          drive_state: %{latitude: nil, longitude: nil},
+          charge_state: %{
+            charging_state: "Complete",
+            battery_level: 70,
+            ideal_battery_range: 130,
+            timestamp: timestamp + 1_000
+          }
+        )
+
+      :ok =
+        start_vehicle(name, [{:ok, charging}, {:ok, charging}, {:ok, completed}],
+          settings: %{use_streaming_api: false}
+        )
+
+      assert_receive {:insert_position, %Car{}, %{latitude: 0.0, longitude: 0.0}}
+      assert_receive {:start_charging_process, %Car{}, %{latitude: 0.0, longitude: 0.0}, _opts}
+      assert_receive {:complete_charging_process, %TeslaMate.Log.ChargingProcess{}}
+      refute_received {:insert_position, _, _}
     end
 
     for reason <- [:payment_required, :forbidden, :partner_not_registered, :incorrect_region] do
