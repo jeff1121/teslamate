@@ -27,7 +27,9 @@ test -e .env || cp .env.example .env
 | `TM_DB_PASS`        | 為 PostgreSQL 設定強密碼；TeslaMate 與 Grafana 的資料來源使用這個密碼連線。 |
 | `GRAFANA_PW`        | 為 Grafana 管理員另設一個強密碼，不要與資料庫密碼共用。                     |
 
-上表三項都必須設定，不能留空。`POSTGRES_IMAGE` 和 `MOSQUITTO_IMAGE` 未設定或留空時，Compose 會採用對應的公開映像。
+上表三項都必須設定，不能留空。要記錄車輛時，先完成[官方 Fleet 應用程式、Partner 註冊與帳單設定](website/docs/configuration/api.md#tesla-fleet-api)，再填 `TESLA_FLEET_CLIENT_ID` 和 `TESLA_FLEET_REGION`（預設 `na`）。匯入模式不必提供 Fleet Client ID；Client Secret 只供 `Tesla-oauth` 使用，Access Token 和 Refresh Token 則只貼到登入頁，不寫入這份 `.env`。
+
+`POSTGRES_IMAGE` 和 `MOSQUITTO_IMAGE` 未設定或留空時，Compose 會採用對應的公開映像。
 
 > 既有部署請沿用原本的加密金鑰、帳密及 Compose 專案名稱，才能繼續使用既有資料卷。修改 `.env` 不會重設已初始化的 PostgreSQL 或 Grafana 帳密；更換 PostgreSQL 主版本前也要先規劃資料遷移。
 
@@ -73,4 +75,10 @@ Grafana 已停用匿名存取。新部署請用 `GRAFANA_USER`（預設 `admin`�
 | TeslaMate | `http://teslamate:4000` |
 | Grafana   | `http://grafana:3000`   |
 
-更多設定與限制請見[繁中 Compose 部署指南](DOCKER-COMPOSE.zh-TW.md)。
+## 6. 登入並確認開始記錄
+
+依隨附的 [`Tesla-oauth` 說明](Tesla-oauth/README.md)用自己的 Fleet 應用程式取得權杖。核對一次性結果頁的請求區域、核准權限與效期，再把兩組權杖貼到自己的 TeslaMate 登入頁。若缺少 Client ID，登入頁會指出 `TESLA_FLEET_CLIENT_ID`，填好後重新部署 TeslaMate。預設包含 `vehicle_location`；不需定位時，先在取權杖工具設定 `TeslaOAuth__IncludeLocation=false`。
+
+登入後在設定頁核對區域、定位權限及單車是否降級。要發現新車時才使用「重新載入車輛」；這會對 Fleet API 送出計費的車輛清單操作。一般部署使用純 Fleet REST，不需開啟 `telemetry` profile。
+
+目前官方遙測映像有待修補的高嚴重度通報。只做[遙測靜態檢查](fleet-telemetry/README.md)，不要啟用正式遙測或操作實車。更多設定見[繁中 Compose 部署指南](DOCKER-COMPOSE.zh-TW.md)。

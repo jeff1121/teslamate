@@ -267,12 +267,12 @@ DATE_TRUNC('day', TIMEZONE('UTC', date), '$__timezone')
 
 In addition, ensure to compare either values with or without time zone.
 
-#### Streaming API data / positions table usage in dashboard queries
+#### Fleet Telemetry 與儀表板的位置查詢
 
-When Streaming API is enabled roughly 1 GB of data is gathered per car and 30 000 km. Most of that data (95+ percent) is stored in positions table. For optimal dashboard performance these recommendations should be followed:
+遙測寫入的資料量依訊號頻率、駕駛時間與定位權限而異，不能由固定的每公里容量估算。為了維持儀表板效能：
 
-- only query positions table when really needed
-- if data in 15 second intervals is sufficient consider excluding streaming data by adding `ideal_battery_range_km IS NOT NULL and car_id = $car_id` as WHERE conditions
+- 只在確有需要時查詢 `positions`。
+- 若 REST 輪詢資料已足夠，可在 `WHERE` 加上 `ideal_battery_range_km IS NOT NULL and car_id = $car_id` 以排除串流位置。實際輪詢間隔以部署設定為準。
 
 Logging is much denser while driving than when parked or asleep. **Sample counts are not “time spent.”** For frequency distributions, heatmaps, or percentiles over ambient conditions, time-bucket or otherwise debiased aggregates first; do not treat raw row counts as a fair distribution.
 

@@ -36,7 +36,9 @@ The documentation is available at [https://docs.teslamate.org](https://docs.tesl
 
 若使用本儲存庫根目錄的 [`docker-compose.yml`](docker-compose.yml)，請先看[快速入門](QuickStart.md)。Compose 會從目前的 checkout 建置 TeslaMate，以及在 Grafana 官方底層上加入本專案儀表板與設定；PostgreSQL 和 Mosquitto 仍使用公開官方映像。
 
-部署前，請選擇已完成安全掃描的 `main` 提交，在 `.env` 設定加密金鑰及各自的密碼，並確認外部 `public-web` 網路已存在。預設不發布主機連接埠，透過加入 `public-web` 的反向代理存取。若要直接使用 `主機IP:4000`（TeslaMate）或 `主機IP:3000`（Grafana），請依快速入門加上選用的連接埠覆寫檔，並用防火牆限制存取來源。
+部署前，請選擇已完成安全掃描的 `main` 提交，在 `.env` 設定加密金鑰、各自的密碼以及官方 `TESLA_FLEET_CLIENT_ID`／`TESLA_FLEET_REGION`，並確認外部 `public-web` 網路已存在。預設會發布 `4000`（TeslaMate）和 `3000`（Grafana）；請以防火牆限制來源，對外存取須使用 HTTPS 與存取驗證。PostgreSQL 和 MQTT 不發布主機埠。
+
+本版本使用自己註冊的[官方 Tesla Fleet API 應用程式](website/docs/configuration/api.md#tesla-fleet-api)，可用隨附的 [`Tesla-oauth`](Tesla-oauth/README.md) 取得權杖。一般部署使用純 Fleet REST；選用的 [Fleet Telemetry](fleet-telemetry/README.md) 預設關閉，須等官方映像通過安全門檻後才啟用。
 
 進階設定與掃描範圍請見[繁中 Compose 部署指南](DOCKER-COMPOSE.zh-TW.md)與 [CI 品質與安全檢查](.github/ci-security.zh-TW.md)。
 

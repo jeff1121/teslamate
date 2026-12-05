@@ -1,5 +1,7 @@
 # 自架 Fleet Telemetry
 
+> **目前不要啟用正式遙測。** 本專案釘選的官方 `v0.10.2` 映像在 amd64 與 arm64 都有高嚴重度 OpenSSL [CVE-2026-84782](https://security-tracker.debian.org/tracker/CVE-2026-84782)。待官方推出修補映像、核對摘要並重掃兩種架構後，才可進行啟動與實車操作。現階段只做靜態檢查並維持純 Fleet REST，不以未驗證映像代替。
+
 未啟用 `telemetry` profile 時，Docker Compose 仍只有 TeslaMate、Grafana、PostgreSQL 與 Mosquitto，不需要本目錄的任何本機檔案。啟用遙測時，**必須同時套用 `compose.mqtt-acl.yml`**，它會啟用 Mosquitto 認證並掛上遙測伺服器的正式設定。只開 profile 雖能通過靜態檢查，但官方映像會因找不到組態而停止，不會把車輛資料送到預設的無認證 Mosquitto。
 
 所有操作都從儲存庫根目錄執行。實際組態、帳密、憑證與私鑰請放在 `fleet-telemetry/local/` 或受保護的秘密管理位置。該目錄不納入 Git，整個遙測目錄也不送進 TeslaMate 映像建置情境。只有公鑰對外發布；不要把任何私鑰、權杖或帳密貼進日誌、工單或文件。
