@@ -47,7 +47,7 @@ Fleet API 會依 Tesla 的方案與用量計費。設定頁的計數是自目前
 
 Compose 必須同時套用 `fleet-telemetry/compose.mqtt-acl.yml`、開啟 `telemetry` profile，並明確設定 `FLEET_TELEMETRY_ENABLED=true`。遙測發布、遙測訂閱及 TeslaMate 狀態發布使用不同 MQTT 帳號；Mosquitto 不發布主機埠。`DISABLE_MQTT=true` 只停用 TeslaMate 對外狀態發布，不關閉內部遙測訂閱。設定頁顯示 broker 是否已連線，這不表示任何車輛已送出訊號。
 
-行駛或充電期間確實收到有效遙測時，REST 詳情預設拉長至每 60 秒，用來補齊非串流欄位；靜默或斷線仍可退回 REST，並保留計費退避。配置可用的遙測訂閱時，休眠狀態查詢預設拉長至每 300 秒。Fleet Telemetry 未提供的海拔在合法座標可取得地形資料時由 SRTM 補齊。
+行駛或充電期間確實收到有效遙測時，REST 詳情預設拉長至每 60 秒，用來補齊非串流欄位；靜默或斷線仍可退回 REST，並保留計費退避。已啟用遙測訂閱、該車已勾選串流且 broker 已連線時，休眠狀態查詢預設拉長至每 300 秒。Fleet Telemetry 未提供的海拔在合法座標可取得地形資料時由 SRTM 補齊。
 
 ## 自舊部署升級
 
