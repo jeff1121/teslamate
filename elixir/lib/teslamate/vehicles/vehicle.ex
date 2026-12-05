@@ -10,7 +10,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
   alias TeslaMate.Log.Car
 
   alias TeslaApi.Vehicle.State.{Climate, VehicleState, Drive, Charge, VehicleConfig}
-  alias TeslaApi.{Stream, Vehicle}
+  alias TeslaApi.{Config, Stream, Vehicle}
 
   import Core.Dependency, only: [call: 3, call: 2]
 
@@ -69,7 +69,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
               polls_since_stream_position: 0
   end
 
-  @asleep_interval 30
+  @asleep_interval 120
 
   @fleet_backoff %{
     payment_required: {3_600, "請檢查 Tesla Developer 的帳單上限與付款方式"},
@@ -127,19 +127,48 @@ defmodule TeslaMate.Vehicles.Vehicle do
 
   # Static
   def interval(env_var, default) do
-    System.get_env(env_var)
-    |> case do
-      nil -> default
-      interval -> String.to_integer(interval) |> max(default)
+    minimum = if env_var == "POLLING_MINIMUM_INTERVAL", do: 0, else: 1
+
+    with value when is_binary(value) and byte_size(value) <= 64 <- System.get_env(env_var),
+         {seconds, ""} <- Float.parse(String.trim(value)),
+         true <- seconds >= minimum and seconds <= 2_147_483_647 do
+      seconds
+    else
+      _ -> default
     end
   end
 
   def asleep_interval, do: interval("POLLING_ASLEEP_INTERVAL", @asleep_interval)
-  def driving_interval, do: interval("POLLING_DRIVING_INTERVAL", 2.5)
-  def default_interval, do: interval("POLLING_DEFAULT_INTERVAL", 15)
+  def driving_interval, do: interval("POLLING_DRIVING_INTERVAL", 15)
+  def default_interval, do: interval("POLLING_DEFAULT_INTERVAL", 60)
   def online_interval, do: interval("POLLING_ONLINE_INTERVAL", 60)
-  def charging_interval, do: interval("POLLING_CHARGING_INTERVAL", 5)
+  def charging_interval, do: interval("POLLING_CHARGING_INTERVAL", 30)
   def minimum_interval, do: interval("POLLING_MINIMUM_INTERVAL", 0)
+
+  defp asleep_interval(%Data{} = data) do
+    if telemetry_configured?(data),
+      do: interval("POLLING_ASLEEP_INTERVAL", 300),
+      else: asleep_interval()
+  end
+
+  defp driving_interval(%Data{} = data) do
+    if telemetry_polling?(data),
+      do: interval("POLLING_DRIVING_INTERVAL", 60),
+      else: driving_interval()
+  end
+
+  defp charging_interval(%Data{} = data) do
+    if telemetry_polling?(data),
+      do: interval("POLLING_CHARGING_INTERVAL", 60),
+      else: charging_interval()
+  end
+
+  defp telemetry_polling?(%Data{} = data), do: telemetry_configured?(data) and streaming?(data)
+
+  defp telemetry_configured?(%Data{car: %Car{settings: %CarSettings{use_streaming_api: true}}}),
+    do: Config.telemetry().enabled
+
+  defp telemetry_configured?(%Data{}), do: false
 
   @spec format_model(String.t()) :: String.t()
   def format_model(model) when model in @models_with_prefix, do: "Model #{model}"
@@ -1161,7 +1190,9 @@ defmodule TeslaMate.Vehicles.Vehicle do
 
     :ok = disconnect_stream(data)
 
-    {:next_state, {:asleep, asleep_interval()},
+    interval = asleep_interval(data)
+
+    {:next_state, {:asleep, interval},
      %{
        data
        | last_state_change: last_state_change,
@@ -1169,7 +1200,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
          stream_pid: nil,
          pre_online_check: :idle,
          initial_fetch?: false
-     }, [broadcast_summary(), schedule_fetch(data)]}
+     }, [broadcast_summary(), schedule_fetch(interval, data)]}
   end
 
   def handle_event(:internal, {:update, {:offline, vehicle}}, :start, %Data{} = data) do
@@ -1180,7 +1211,9 @@ defmodule TeslaMate.Vehicles.Vehicle do
 
     :ok = disconnect_stream(data)
 
-    {:next_state, {:offline, asleep_interval()},
+    interval = asleep_interval(data)
+
+    {:next_state, {:offline, interval},
      %{
        data
        | last_state_change: last_state_change,
@@ -1188,7 +1221,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
          stream_pid: nil,
          pre_online_check: :idle,
          initial_fetch?: false
-     }, [broadcast_summary(), schedule_fetch(data)]}
+     }, [broadcast_summary(), schedule_fetch(interval, data)]}
   end
 
   def handle_event(:internal, {:update, {:online, vehicle}} = evt, :start, %Data{} = data) do
@@ -1295,7 +1328,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
 
         {drive, data} = start_drive(vehicle, state_change_date(vehicle, data), data)
 
-        interval = if streaming?(data), do: default_interval(), else: driving_interval()
+        interval = driving_interval(data)
 
         {:next_state, :driving, %{data | current_drive: drive, driving_status: :available},
          [
@@ -1354,10 +1387,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
       when charging_state in ["Starting", "Charging"] ->
         :ok = insert_charge(cproc, vehicle, data)
 
-        interval =
-          vehicle.charge_state
-          |> Map.get(:charger_power)
-          |> determince_interval()
+        interval = charging_poll_interval(vehicle.charge_state.charger_power, data)
 
         {:next_state, :charging, data, [broadcast_summary(), schedule_fetch(interval, data)]}
 
@@ -1552,7 +1582,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
         :driving,
         %Data{driving_status: :available, current_drive: drv} = data
       ) do
-    interval = if streaming?(data), do: default_interval(), else: driving_interval()
+    interval = driving_interval(data)
 
     case vehicle do
       %Vehicle{drive_state: %Drive{shift_state: shift_state}} when shift_state in ~w(D N R) ->
@@ -1653,15 +1683,15 @@ defmodule TeslaMate.Vehicles.Vehicle do
 
   #### :asleep / :offline
 
-  def handle_event(:internal, {:update, {state, _}}, {state, @asleep_interval}, data)
+  def handle_event(:internal, {:update, {state, _}}, {state, interval}, %Data{} = data)
       when state in [:asleep, :offline] do
-    {:keep_state_and_data, [schedule_fetch(asleep_interval(), data), broadcast_summary()]}
-  end
+    ceiling = asleep_interval(data)
 
-  def handle_event(:internal, {:update, {state, _}}, {state, interval}, data)
-      when state in [:asleep, :offline] do
-    {:next_state, {state, min(interval * 2, asleep_interval())}, data,
-     schedule_fetch(interval, data)}
+    if interval >= ceiling do
+      {:next_state, {state, ceiling}, data, [schedule_fetch(ceiling, data), broadcast_summary()]}
+    else
+      {:next_state, {state, min(interval * 2, ceiling)}, data, schedule_fetch(interval, data)}
+    end
   end
 
   def handle_event(:internal, {:update, {:offline, _}}, {:asleep, _interval}, data) do
@@ -2153,7 +2183,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
       nil ->
         # 充電歷程必須關聯有效位置；沒有位置時仍持續觀測即時電量與充電狀態。
         {:next_state, :online, %Data{data | last_used: data.deps.clock.utc_now()},
-         [broadcast_summary(), schedule_fetch(charging_interval(), data)]}
+         [broadcast_summary(), schedule_fetch(charging_interval(data), data)]}
 
       position ->
         address_id = find_address_id(position, data)
@@ -2188,7 +2218,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
          },
          [
            broadcast_summary(),
-           schedule_fetch(charging_interval(), data),
+           schedule_fetch(charging_interval(data), data),
            schedule_position_storing(data)
          ]}
     end
@@ -2603,8 +2633,15 @@ defmodule TeslaMate.Vehicles.Vehicle do
   defp summary_topic(car_id) when is_number(car_id), do: "#{__MODULE__}/summary/#{car_id}"
   defp fetch_topic(car_id) when is_number(car_id), do: "#{__MODULE__}/fetch/#{car_id}"
 
-  defp determince_interval(n) when is_nil(n) or n <= 0, do: 5
-  defp determince_interval(n), do: round(250 / n) |> min(20) |> max(charging_interval())
+  defp charging_poll_interval(power, %Data{} = data) do
+    interval = charging_interval(data)
+
+    if is_number(power) and power >= 1 do
+      max(interval, min(20, round(250 / power)))
+    else
+      interval
+    end
+  end
 
   defp fuse_name(:vehicle_not_found, car_id), do: :"#{__MODULE__}_#{car_id}_not_found"
   defp fuse_name(:api_error, car_id), do: :"#{__MODULE__}_#{car_id}_api_error"
