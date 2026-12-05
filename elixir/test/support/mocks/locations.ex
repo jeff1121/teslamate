@@ -46,7 +46,9 @@ defmodule LocationsMock do
     {:reply, nil, state}
   end
 
-  def handle_call({:find_address, %{latitude: 99.9, longitude: 99.9}, _} = action, _from, state) do
+  # 地址查詢必定失敗的合成座標。它必須是有效座標（緯度 ±90、經度 ±180 以內）：
+  # 車輛不會查詢也不會記錄無效座標，用無效座標就觸發不到失敗情境。
+  def handle_call({:find_address, %{latitude: 89.9, longitude: 99.9}, _} = action, _from, state) do
     send(state.pid, action)
     {:reply, {:error, :induced_error}, state}
   end
