@@ -33,21 +33,18 @@ defmodule TeslaMate.Vehicles.FleetPollingTest do
   end
 
   test "已啟用 Fleet Telemetry 的車輛採較長的休眠輪詢", %{test: name} do
-    old = Application.fetch_env!(:teslamate, TeslaApi.Config)
-    env = %{"FLEET_TELEMETRY_ENABLED" => "true", "MQTT_HOST" => "broker.example"}
-    Application.put_env(:teslamate, TeslaApi.Config, TeslaApi.Config.load!(&Map.get(env, &1)))
-    on_exit(fn -> Application.put_env(:teslamate, TeslaApi.Config, old) end)
-
     :ok = start_asleep(name, true)
     refute_receive {ApiMock, {:get_vehicle, "1000"}}, 170
     assert_receive {ApiMock, {:get_vehicle, "1000"}}
   end
 
-  defp start_asleep(name, streaming? \\ false) do
+  # `telemetry?`: Fleet Telemetry is enabled, connected, and the car streams.
+  defp start_asleep(name, telemetry? \\ false) do
     :ok =
       start_vehicle(name, [{:ok, %TeslaApi.Vehicle{state: "asleep"}}],
         observe_requests: true,
-        settings: %{use_streaming_api: streaming?}
+        telemetry: [connected: telemetry?],
+        settings: %{use_streaming_api: telemetry?}
       )
 
     assert_receive {ApiMock, {:get_vehicle, "1000"}}
