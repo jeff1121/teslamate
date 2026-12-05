@@ -167,8 +167,10 @@ defmodule TeslaMate.Vehicles.Vehicle do
   # Whether the car takes part in Fleet Telemetry at all: its own setting and
   # the global switch. Everything stream-related — a Session, the stream
   # probe on a bare online response, the longer intervals — hangs on this.
-  defp stream_wanted?(%Data{car: %Car{settings: %CarSettings{use_streaming_api: true}}} = data),
-    do: call(data.deps.telemetry, :enabled?)
+  defp stream_wanted?(
+         %Data{import?: false, car: %Car{settings: %CarSettings{use_streaming_api: true}}} = data
+       ),
+       do: call(data.deps.telemetry, :enabled?)
 
   defp stream_wanted?(%Data{}), do: false
 
@@ -1697,19 +1699,19 @@ defmodule TeslaMate.Vehicles.Vehicle do
   defp observe_frame(%Stream.Data{} = stream_data, %Data{} = data) do
     data.shown
     |> ReadModel.observe_frame(stream_data)
-    |> follow_position(data.shown, data)
+    |> follow_position(data.shown, data, valid_location?(stream_data))
   end
 
-  # The geofence and, without streaming, the terrain elevation follow the
-  # shown position: looked up when it changes.
-  defp follow_position(%ReadModel{} = shown, %ReadModel{} = before, %Data{} = data) do
-    if position_changed?(shown, before) do
-      shown
-      |> lookup_geofence(data)
-      |> lookup_terrain_elevation(data)
-    else
-      shown
-    end
+  # 新的有效座標即使沒有移動，缺海拔時也可查詢地形；不為缺位置的訊號重查舊位置。
+  defp follow_position(
+         %ReadModel{} = shown,
+         %ReadModel{} = before,
+         %Data{} = data,
+         retry? \\ false
+       ) do
+    moved? = position_changed?(shown, before)
+    shown = if moved?, do: lookup_geofence(shown, data), else: shown
+    if moved? or retry?, do: lookup_terrain_elevation(shown, data), else: shown
   end
 
   defp position_changed?(%ReadModel{} = shown, %ReadModel{} = before),
@@ -1739,7 +1741,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
     position = ReadModel.position(shown)
 
     cond do
-      stream_wanted?(data) -> shown
+      stream_wanted?(data) and ReadModel.stream_elevation?(shown) -> shown
       position == :unobserved -> shown
       ReadModel.terrain_current?(shown) -> shown
       true -> put_terrain(shown, position)
@@ -2002,13 +2004,11 @@ defmodule TeslaMate.Vehicles.Vehicle do
       tpms_pressure_rr: vehicle.vehicle_state.tpms_pressure_rr
     }
 
-    elevation =
-      case {stream_wanted?(data), Keyword.get(opts, :stream_gap?, false)} do
-        {true, false} ->
-          nil
+    has_stream_elevation? = streaming?(data) and ReadModel.stream_elevation?(data.shown)
 
-        {_wanted?, _stream_gap?} ->
-          recorded_elevation(@terrain.get_elevation({position.latitude, position.longitude}))
+    elevation =
+      unless has_stream_elevation? and not Keyword.get(opts, :stream_gap?, false) do
+        terrain_elevation(position.latitude, position.longitude)
       end
 
     Map.put(position, :elevation, elevation)
@@ -2022,21 +2022,14 @@ defmodule TeslaMate.Vehicles.Vehicle do
       power: stream_data.power,
       speed: Convert.mph_to_kmh(stream_data.speed),
       battery_level: stream_data.soc,
-      elevation: stream_data.elevation,
+      elevation:
+        stream_data.elevation || terrain_elevation(stream_data.est_lat, stream_data.est_lng),
       odometer: Convert.miles_to_km(stream_data.odometer, 6)
     }
   end
 
-  # While streaming, a drive's elevation comes from its stream positions, the
-  # car's elevation. A poll position gets the terrain elevation only in a
-  # stream gap, a stretch without them (Log.in_stream_gap?/1). That is a
-  # trade-off: each gap adds a step from the car's elevation to the terrain's
-  # and one back to the drive's ascent and descent, against the gap's profile
-  # of elevation, which they would lack otherwise. A single poll between
-  # stream positions brings no profile, only the two steps, so it keeps none.
-  # Which polls lie in a gap is decided here in the order positions arrive;
-  # close_drive/1 removes the terrain elevation from a poll that a stream
-  # position arriving late, dated before it, shows to lie in none.
+  # 串流提供原始海拔時，僅在串流中斷的區間混用地形海拔，以免憑空增加爬升或下降。
+  # Fleet Telemetry 沒有海拔欄位時，合法座標的串流與 REST 觀測皆可用地形補齊。
   defp create_drive_position(%Vehicle{} = vehicle, %Data{polls_since_stream_position: n} = data),
     do: create_position(vehicle, data, stream_gap?: Log.in_stream_gap?(n))
 
@@ -2055,11 +2048,14 @@ defmodule TeslaMate.Vehicles.Vehicle do
   defp drive_position_stored(%Data{} = data, %Stream.Data{}),
     do: %Data{data | polls_since_stream_position: 0}
 
-  # A position whose lookup cannot answer is recorded without elevation;
-  # Terrain adds it later to a position of a drive, and a position outside a
-  # drive keeps none.
-  defp recorded_elevation({:ok, elevation}), do: elevation
-  defp recorded_elevation({:error, _reason}), do: nil
+  # 只在建構已驗證座標的資料列時查詢，且在寫庫交易之前執行。
+  # 無法取得海拔時保留空值，既有 Terrain 修補流程仍可補齊行程。
+  defp terrain_elevation(lat, lng) do
+    case @terrain.get_elevation({to_float(lat), to_float(lng)}) do
+      {:ok, elevation} -> elevation
+      {:error, _reason} -> nil
+    end
+  end
 
   # Queries Nominatim, which may take a while to answer: so call it outside of
   # any transaction, which would hold a database connection that long.

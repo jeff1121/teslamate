@@ -769,6 +769,7 @@ defmodule TeslaMate.Characterization do
        deps_vehicles: {__MODULE__.Vehicles, vehicles},
        deps_locations: Locations,
        deps_clock: Clock,
+       deps_telemetry: {TelemetryMock, :default},
        import?: import?(input)}
       |> Supervisor.child_spec(
         id: {Vehicle, instance},

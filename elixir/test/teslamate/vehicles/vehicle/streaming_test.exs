@@ -564,9 +564,9 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
       assert_receive {:insert_position, ^drive, %{date: ^d6, elevation: 42}}
     end
 
-    # The stream stays connected but sends no D/N/R frame.
+    # 串流連線存在但尚未提供原始海拔，不應跳過任一筆地形回退。
     @tag :capture_log
-    test "is not looked up for the first two polls of a new drive", %{test: name} do
+    test "沒有串流海拔時，前兩筆輪詢與後續車況皆可補海拔", %{test: name} do
       now_ts = DateTime.to_unix(DateTime.utc_now(), :millisecond)
 
       events = [
@@ -589,18 +589,18 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
       assert_receive {:insert_position, ^car, %{}}
 
       assert_receive {:start_drive, ^car}
-      assert_receive {:insert_position, %Drive{} = drive, %{date: ^d1, elevation: nil}}
-      assert_receive {:insert_position, ^drive, %{date: ^d2, elevation: nil}}
+      assert_receive {:insert_position, %Drive{} = drive, %{date: ^d1, elevation: 42}}
+      assert_receive {:insert_position, ^drive, %{date: ^d2, elevation: 42}}
       assert_receive {:insert_position, ^drive, %{date: ^d3, elevation: 42}}
       assert_receive {:insert_position, ^drive, %{date: ^d4, elevation: 42}}
       assert_receive {:close_drive, ^drive}
 
-      # A position of the car, not of a drive.
-      assert_receive {:insert_position, ^car, %{date: ^d4, elevation: nil}}
+      # 停車後不屬於行程的位置也有海拔。
+      assert_receive {:insert_position, ^car, %{date: ^d4, elevation: 42}}
 
       assert_receive {:start_drive, ^car}
-      assert_receive {:insert_position, %Drive{} = drive, %{date: ^d5, elevation: nil}}
-      assert_receive {:insert_position, ^drive, %{date: ^d6, elevation: nil}}
+      assert_receive {:insert_position, %Drive{} = drive, %{date: ^d5, elevation: 42}}
+      assert_receive {:insert_position, ^drive, %{date: ^d6, elevation: 42}}
       assert_receive {:insert_position, ^drive, %{date: ^d7, elevation: 42}}
     end
 
@@ -905,41 +905,33 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :updating}}}
 
-      # A frame while updating is shown, the state machine ignores it
+      # 更新期間已關閉 Session，晚到的舊訊號不得改變車輛摘要。
       stream(name, %{time: DateTime.utc_now()})
-
-      assert_receive {:pubsub,
-                      {:broadcast, _, _,
-                       %Summary{state: :updating, latitude: 42.1, elevation: 10}}}
-
-      refute_receive _
+      :sys.get_state(name)
+      refute_receive {:pubsub, {:broadcast, _, _, %Summary{latitude: 42.1}}}, 60
     end
   end
 
   describe "offline" do
-    test "fetch state when stream get :vehicle_offline", %{test: name} do
+    test "遙測回報離線時先查 REST，收到離線回應才中斷 Session", %{test: name} do
       now_ts = DateTime.utc_now() |> DateTime.to_unix(:millisecond)
 
       events = [
         {:ok, online_event(now_ts)},
-        {:ok, online_event(now_ts + 1)},
-        fn -> Process.sleep(10_000) end
+        held({:ok, %TeslaApi.Vehicle{state: "offline"}})
       ]
 
-      :ok =
-        start_vehicle(name, events,
-          settings: %{use_streaming_api: true, suspend_min: 999_999_999}
-        )
+      :ok = start_vehicle(name, events, deps_clock: Vehicle.Clock.Real)
 
-      assert_receive {:start_state, car, :online, date: _}
-      assert_receive {:insert_position, ^car, %{}}
-      assert_receive {ApiMock, {:stream, _eid, func}} when is_function(func)
+      assert_receive {ApiMock, {:stream, _, receiver}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
+      receiver.(:vehicle_offline)
+      assert_receive :continue?
+      assert %Summary{state: :online} = Vehicle.summary(name)
+      refute_stream_disconnected(20)
 
-      assert capture_log(@log_opts, fn ->
-               send(name, {:stream, :vehicle_offline})
-               refute_receive _
-             end) =~ "Stream reports vehicle as offline, fetching vehicle state ..."
+      send(:"api_#{name}", :continue)
+      assert_stream_disconnected()
     end
   end
 end
