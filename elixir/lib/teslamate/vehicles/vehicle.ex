@@ -39,10 +39,10 @@ defmodule TeslaMate.Vehicles.Vehicle do
               # Interval in ms between periodic position inserts while :online / :charging.
               # Set in init/1; overridable via the :store_position_interval start option (tests).
               store_position_interval: nil,
-              # The Fleet Telemetry Session of the car, if one is open: unlinked, but
-              # monitored (stream_ref); its end is handled as a message.
+              # 監控但不連結 Session；只有收到可用觀測才延長 REST 輪詢。
               stream_pid: nil,
               stream_ref: nil,
+              stream_active?: false,
               # :start serves both the process start and the return from a
               # transient state (charging, driving, updating, suspended). On the
               # return the published state start time is the payload date of the
@@ -159,7 +159,10 @@ defmodule TeslaMate.Vehicles.Vehicle do
       else: charging_interval()
   end
 
-  defp telemetry_polling?(%Data{} = data), do: telemetry_connected?(data) and streaming?(data)
+  defp telemetry_polling?(%Data{stream_active?: true} = data),
+    do: telemetry_connected?(data) and streaming?(data)
+
+  defp telemetry_polling?(%Data{}), do: false
 
   # Whether the car takes part in Fleet Telemetry at all: its own setting and
   # the global switch. Everything stream-related — a Session, the stream
@@ -475,24 +478,6 @@ defmodule TeslaMate.Vehicles.Vehicle do
 
   def handle_event(
         :info,
-        {ref, {:state_check_backoff, reason}},
-        _state,
-        %Data{retry_after: nil} = data
-      )
-      when is_reference(ref) and is_api_backoff(reason) do
-    {data, actions} = begin_api_backoff(data, reason)
-    {:keep_state, data, actions}
-  end
-
-  def handle_event(:info, {ref, {:state_check_backoff, _reason}}, _state, %Data{})
-      when is_reference(ref),
-      do: :keep_state_and_data
-
-  def handle_event(:info, {ref, :state_check_unchanged}, _state, %Data{}) when is_reference(ref),
-    do: :keep_state_and_data
-
-  def handle_event(
-        :info,
         {ref, {fetch_result, denied?}},
         state,
         %Data{task: %Task{ref: ref}} = data
@@ -731,9 +716,20 @@ defmodule TeslaMate.Vehicles.Vehicle do
   # Every frame is an observation for the summary, in every state; the
   # state machine handles it as the internal event of its state, and only
   # then is the summary broadcast — never a transient one.
-  def handle_event(:info, {:stream, %Stream.Data{} = stream_data}, _state, %Data{} = data) do
-    data = show(data, observe_frame(stream_data, data))
-    {:keep_state, data, [{:next_event, :internal, {:stream, stream_data}}, publish_changes()]}
+  def handle_event(:info, {:stream, %Stream.Data{} = frame}, _state, %Data{} = data) do
+    if streaming?(data) do
+      frame = restrict_stream_location(frame, data)
+      active? = usable_observation?(frame)
+      data = show(%Data{data | stream_active?: active?}, observe_frame(frame, data))
+
+      if active? do
+        {:keep_state, data, [{:next_event, :internal, {:stream, frame}}, publish_changes()]}
+      else
+        {:keep_state, data, publish_changes()}
+      end
+    else
+      :keep_state_and_data
+    end
   end
 
   #### sleep or offline
@@ -752,15 +748,6 @@ defmodule TeslaMate.Vehicles.Vehicle do
     else
       :keep_state_and_data
     end
-  end
-
-  def handle_event(:info, {:stream, :inactive}, {state, _}, %Data{} = data)
-      when state in [:asleep, :offline] do
-    Logger.info("Stream :inactive in state #{inspect(state)}, seems to have been a fake online",
-      car_id: data.car.id
-    )
-
-    {:keep_state, %Data{data | pre_online_check: :idle}}
   end
 
   #### Online
@@ -898,43 +885,28 @@ defmodule TeslaMate.Vehicles.Vehicle do
     end
   end
 
-  def handle_event(:info, {:stream, :inactive}, {:suspended, _prev_state}, data) do
-    Logger.info("Stream :inactive in suspended, fetching vehicle state ...", car_id: data.car.id)
-    {:keep_state_and_data, {:next_event, :internal, :fetch_state}}
+  def handle_event(:info, {:stream, status}, _state, %Data{} = data)
+      when status in [:vehicle_offline, :inactive] do
+    if streaming?(data) do
+      # 共用 :fetch 的請求中與退避守衛，不另開一條可能重複計費的請求。
+      data = %Data{data | stream_active?: false}
+
+      data =
+        if status == :inactive,
+          do: finish_probe(data),
+          else: %Data{data | pre_online_check: :idle}
+
+      {:keep_state, data, schedule_fetch(0, data)}
+    else
+      :keep_state_and_data
+    end
   end
 
-  def handle_event(:info, {_ref, {state, %Vehicle{} = vehicle} = event}, {:suspended, _}, data)
-      when state in [:asleep, :offline] do
-    {:next_state, :start, reset_activity(observe_response(vehicle, data)),
-     [{:next_event, :internal, {:update, event}}, publish_changes()]}
-  end
+  def handle_event(:info, {:stream, _message}, _state, %Data{}), do: :keep_state_and_data
 
-  def handle_event(:info, {_ref, {:online, %Vehicle{} = vehicle}}, {:suspended, _}, data) do
-    {:keep_state, observe_response(vehicle, data), publish_changes()}
-  end
-
-  #### Rest
-
-  def handle_event(:info, {:stream, msg}, _state, data)
-      when msg in [:vehicle_offline] do
-    Logger.warning("Stream reports vehicle as offline, fetching vehicle state ...",
-      car_id: data.car.id
-    )
-
-    # fetch data right away and let the result decide the real state
-    {:keep_state_and_data, schedule_fetch(0, data)}
-  end
-
-  def handle_event(:info, {:stream, stream_data}, _state, data) do
-    Logger.info("Received stream data: #{inspect(stream_data)}", car_id: data.car.id)
-    :keep_state_and_data
-  end
-
-  # :start, :charging and :updating leave a frame to the summary.
-  def handle_event(:internal, {:stream, %Stream.Data{} = stream_data}, _state, data) do
-    Logger.info("Received stream data: #{inspect(stream_data)}", car_id: data.car.id)
-    :keep_state_and_data
-  end
+  # :start、:charging 與 :updating 的遙測由摘要呈現，不在這裡改變車況。
+  def handle_event(:internal, {:stream, %Stream.Data{}}, _state, %Data{}),
+    do: :keep_state_and_data
 
   ###
 
@@ -946,20 +918,24 @@ defmodule TeslaMate.Vehicles.Vehicle do
     :keep_state_and_data
   end
 
-  # The Session ended: by itself, by a crash or with its owner. It is not
-  # reopened here — a new one is built by the next accepted poll.
+  # 下次接受的輪詢才重建 Session；結束當下不反覆嘗試連線。
   def handle_event(
         :info,
         {:DOWN, ref, :process, _pid, reason},
-        _state,
+        state,
         %Data{stream_ref: ref} = data
       )
       when is_reference(ref) do
     if reason == :normal,
-      do: Logger.info("Stream ended", car_id: data.car.id),
-      else: Logger.warning("Stream ended abnormally", car_id: data.car.id)
+      do: Logger.info("遙測 Session 已結束", car_id: data.car.id),
+      else: Logger.warning("遙測 Session 異常結束", car_id: data.car.id)
 
-    {:keep_state, %Data{data | stream_pid: nil, stream_ref: nil}}
+    data = %Data{data | stream_pid: nil, stream_ref: nil, stream_active?: false}
+
+    case state do
+      {s, _} when s in [:asleep, :offline] -> {:keep_state, finish_probe(data)}
+      _ -> {:keep_state, data, schedule_fetch(0, data)}
+    end
   end
 
   def handle_event(:info, {:DOWN, r, :process, _, :normal}, _, %Data{task: %Task{ref: r}} = data) do
@@ -1042,30 +1018,6 @@ defmodule TeslaMate.Vehicles.Vehicle do
   def handle_event(event, :fetch, _state, %Data{task: %Task{}} = data)
       when event in [:state_timeout, :internal] do
     Logger.info("Fetch already in progress ...", car_id: data.car.id)
-    :keep_state_and_data
-  end
-
-  def handle_event(:internal, :fetch_state, _state, %Data{retry_after: retry_after})
-      when retry_after in [:waiting, :fetch_deferred],
-      do: :keep_state_and_data
-
-  def handle_event(:internal, :fetch_state, _state, %Data{car: car} = data) do
-    Task.async(fn ->
-      case call(data.deps.api, :get_vehicle, [car.vin]) do
-        {:ok, %Vehicle{state: state} = vehicle} when state in ["offline", "asleep"] ->
-          {String.to_existing_atom(state), vehicle}
-
-        {:error, :too_many_requests, seconds} ->
-          {:state_check_backoff, {:too_many_requests, seconds}}
-
-        {:error, reason} when is_api_backoff(reason) ->
-          {:state_check_backoff, reason}
-
-        _other ->
-          :state_check_unchanged
-      end
-    end)
-
     :keep_state_and_data
   end
 
@@ -1982,6 +1934,24 @@ defmodule TeslaMate.Vehicles.Vehicle do
 
   defp valid_location?(_source), do: false
 
+  defp restrict_stream_location(%Stream.Data{} = frame, %Data{location_denied?: true}) do
+    %Stream.Data{
+      frame
+      | est_lat: nil,
+        est_lng: nil,
+        elevation: nil,
+        heading: nil,
+        est_heading: nil
+    }
+  end
+
+  defp restrict_stream_location(%Stream.Data{} = frame, %Data{}), do: frame
+
+  defp finish_probe(%Data{pre_online_check: :probing} = data),
+    do: %Data{data | pre_online_check: :confirmed_real}
+
+  defp finish_probe(%Data{} = data), do: data
+
   defp usable_observation?(%Stream.Data{} = frame) do
     valid_location?(frame) or
       frame
@@ -2539,7 +2509,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
         ref = Process.monitor(pid)
 
         Logger.info("Stream connected", car_id: car.id)
-        {:ok, %Data{data | stream_pid: pid, stream_ref: ref}}
+        {:ok, %Data{data | stream_pid: pid, stream_ref: ref, stream_active?: false}}
 
       {:error, reason} ->
         Logger.warning("Stream not connected: #{stream_error(reason)}", car_id: car.id)
@@ -2561,7 +2531,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
     if is_reference(ref), do: Process.demonitor(ref, [:flush])
     :ok = Session.disconnect(pid)
 
-    %Data{data | stream_pid: nil, stream_ref: nil}
+    %Data{data | stream_pid: nil, stream_ref: nil, stream_active?: false}
   end
 
   # A poll that is accepted opens a Session when the car wants one and none is
@@ -2589,7 +2559,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
 
   defp drop_dead_stream(%Data{stream_ref: ref} = data) do
     if is_reference(ref), do: Process.demonitor(ref, [:flush])
-    %Data{data | stream_pid: nil, stream_ref: nil}
+    %Data{data | stream_pid: nil, stream_ref: nil, stream_active?: false}
   end
 
   defp summary_topic(car_id) when is_number(car_id), do: "#{__MODULE__}/summary/#{car_id}"

@@ -22,6 +22,20 @@ defmodule TeslaMate.Vehicles.Vehicle.TelemetryTest do
     def fetch_timeout(_n, _unit), do: 5_000
   end
 
+  defmodule DrivePollingClock do
+    @behaviour Clock
+    @impl true
+    defdelegate utc_now(), to: Clock.Scaled
+    @impl true
+    defdelegate diff_seconds(a, b), to: Clock.Scaled
+
+    # 將純 REST 與混合模式的週期拉開，讓測試可觀察實際呼叫順序。
+    @impl true
+    def fetch_timeout(15, :seconds), do: 100
+    def fetch_timeout(60, :seconds), do: 400
+    def fetch_timeout(n, unit), do: Clock.Scaled.fetch_timeout(n, unit)
+  end
+
   # A VIN that differs from the Tesla vehicle id of the car.
   @vin "5YJ3E1EA7KF000003"
 
@@ -168,6 +182,45 @@ defmodule TeslaMate.Vehicles.Vehicle.TelemetryTest do
 
       receiver.(%Observation{time: DateTime.from_unix!(now, :millisecond), speed: 5})
       assert_receive {:start_state, ^car, :online, date: _}
+    end
+
+    @tag :capture_log
+    test "實際收到車況才延長行駛輪詢，遙測靜默則恢復 REST", %{test: name} do
+      now = ts()
+
+      events = [
+        {:ok, online_event(now)},
+        {:ok, drive_event(now + 1, "D", 30)},
+        held({:ok, drive_event(now + 2, "D", 30)}),
+        held({:ok, drive_event(now + 3, "D", 30)})
+      ]
+
+      :ok =
+        start_vehicle(name, events,
+          car: car(vin: @vin),
+          telemetry: [connected: true],
+          deps_clock: DrivePollingClock
+        )
+
+      assert_receive {ApiMock, {:stream, @vin, receiver}}
+      assert_receive {:start_drive, _car}
+      assert_receive :continue?, 280
+
+      receiver.(%Observation{
+        time: DateTime.from_unix!(now + 2, :millisecond),
+        shift_state: "D",
+        speed: 20,
+        est_lat: 0.1,
+        est_lng: 0.1
+      })
+
+      assert_receive {:insert_position, %Drive{}, %{speed: 32}}
+      send(:"api_#{name}", :continue)
+      refute_receive :continue?, 200
+
+      receiver.(:inactive)
+      assert_receive :continue?, 150
+      send(:"api_#{name}", :continue)
     end
 
     @tag :capture_log
