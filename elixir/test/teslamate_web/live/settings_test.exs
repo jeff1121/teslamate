@@ -819,7 +819,7 @@ defmodule TeslaMateWeb.SettingsLiveTest do
         )
 
       {:ok, _pid} = start_supervised({Vehicles, vehicle: VehicleMock, vehicles: [@first]})
-      assert_receive {ApiMock, {:stream, 2001, _}}
+      assert_receive {ApiMock, {:stream, "VIN1", _}}
 
       :ok
     end

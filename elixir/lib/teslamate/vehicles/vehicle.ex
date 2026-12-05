@@ -10,7 +10,9 @@ defmodule TeslaMate.Vehicles.Vehicle do
   alias TeslaMate.Log.Car
 
   alias TeslaApi.Vehicle.State.{Climate, VehicleState, Drive, Charge, VehicleConfig}
-  alias TeslaApi.{Config, Stream, Vehicle}
+  alias TeslaApi.{Stream, Vehicle}
+  alias TeslaMate.FleetTelemetry
+  alias TeslaMate.FleetTelemetry.Session
 
   import Core.Dependency, only: [call: 3, call: 2]
 
@@ -37,7 +39,10 @@ defmodule TeslaMate.Vehicles.Vehicle do
               # Interval in ms between periodic position inserts while :online / :charging.
               # Set in init/1; overridable via the :store_position_interval start option (tests).
               store_position_interval: nil,
+              # The Fleet Telemetry Session of the car, if one is open: unlinked, but
+              # monitored (stream_ref); its end is handled as a message.
               stream_pid: nil,
+              stream_ref: nil,
               # :start serves both the process start and the return from a
               # transient state (charging, driving, updating, suspended). On the
               # return the published state start time is the payload date of the
@@ -146,7 +151,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
   def minimum_interval, do: interval("POLLING_MINIMUM_INTERVAL", 0)
 
   defp asleep_interval(%Data{} = data) do
-    if telemetry_configured?(data),
+    if telemetry_connected?(data),
       do: interval("POLLING_ASLEEP_INTERVAL", 300),
       else: asleep_interval()
   end
@@ -163,12 +168,19 @@ defmodule TeslaMate.Vehicles.Vehicle do
       else: charging_interval()
   end
 
-  defp telemetry_polling?(%Data{} = data), do: telemetry_configured?(data) and streaming?(data)
+  defp telemetry_polling?(%Data{} = data), do: telemetry_connected?(data) and streaming?(data)
 
-  defp telemetry_configured?(%Data{car: %Car{settings: %CarSettings{use_streaming_api: true}}}),
-    do: Config.telemetry().enabled
+  # Whether the car takes part in Fleet Telemetry at all: its own setting and
+  # the global switch. Everything stream-related — a Session, the stream
+  # probe on a bare online response, the longer intervals — hangs on this.
+  defp stream_wanted?(%Data{car: %Car{settings: %CarSettings{use_streaming_api: true}}} = data),
+    do: call(data.deps.telemetry, :enabled?)
 
-  defp telemetry_configured?(%Data{}), do: false
+  defp stream_wanted?(%Data{}), do: false
+
+  # The broker is connected, which says nothing about this car's signals.
+  defp telemetry_connected?(%Data{} = data),
+    do: stream_wanted?(data) and call(data.deps.telemetry, :connected?)
 
   @spec format_model(String.t()) :: String.t()
   def format_model(model) when model in @models_with_prefix, do: "Model #{model}"
@@ -312,7 +324,8 @@ defmodule TeslaMate.Vehicles.Vehicle do
       locations: Keyword.get(opts, :deps_locations, Locations),
       vehicles: Keyword.get(opts, :deps_vehicles, Vehicles),
       pubsub: Keyword.get(opts, :deps_pubsub, Phoenix.PubSub),
-      clock: Keyword.get(opts, :deps_clock, __MODULE__.Clock.default())
+      clock: Keyword.get(opts, :deps_clock, __MODULE__.Clock.default()),
+      telemetry: Keyword.get(opts, :deps_telemetry, FleetTelemetry)
     }
 
     last_state_change =
@@ -537,19 +550,25 @@ defmodule TeslaMate.Vehicles.Vehicle do
 
             # We stay in internal offline state, even though fetch result says online (its only non-vehicle_data)
             # We connect to stream to check if power is a number and thereby a real online
-            case {data.car.settings, state, data} do
-              {%CarSettings{use_streaming_api: true}, state, %Data{stream_pid: nil}}
-              when state in [:asleep, :offline] ->
+            case {stream_wanted?(data), state, data} do
+              {true, state, %Data{stream_pid: nil}} when state in [:asleep, :offline] ->
                 Logger.info("Vehicle online, connect stream to check for real online",
                   car_id: data.car.id
                 )
 
-                {:ok, pid} = connect_stream(data)
+                case connect_stream(data) do
+                  {:ok, %Data{} = data} ->
+                    {:keep_state, %Data{data | pre_online_check: :probing},
+                     [broadcast_fetch(false), schedule_fetch(@asleep_interval, data)]}
 
-                {:keep_state, %Data{data | stream_pid: pid, pre_online_check: :probing},
-                 [broadcast_fetch(false), schedule_fetch(@asleep_interval, data)]}
+                  :error ->
+                    # Without a Session there is no signal to wait for: the
+                    # vehicle data decides, as it does for a car without telemetry.
+                    {:keep_state, %Data{data | pre_online_check: :confirmed_real},
+                     [broadcast_fetch(false), schedule_fetch(0, data)]}
+                end
 
-              {%CarSettings{use_streaming_api: true}, state, %Data{stream_pid: pid}}
+              {true, state, %Data{stream_pid: pid}}
               when state in [:asleep, :offline] and is_pid(pid) ->
                 case data do
                   %Data{pre_online_check: :probing} ->
@@ -577,8 +596,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
                 end
 
               # Handle startup and vehicle in online
-              {%CarSettings{use_streaming_api: true}, state, %Data{}}
-              when state in [:start] ->
+              {true, :start, %Data{}} ->
                 Logger.info("Vehicle online at startup, connect stream to check for real online",
                   car_id: data.car.id
                 )
@@ -586,17 +604,23 @@ defmodule TeslaMate.Vehicles.Vehicle do
                 %Data{} =
                   data = with(%Data{last_response: nil} <- data, do: restore(vehicle, data))
 
-                {:ok, pid} = connect_stream(data)
+                case connect_stream(data) do
+                  {:ok, %Data{} = data} ->
+                    {:next_state, {:offline, @asleep_interval},
+                     %Data{data | pre_online_check: :probing},
+                     [broadcast_fetch(false), schedule_fetch(@asleep_interval, data)]}
 
-                {:next_state, {:offline, @asleep_interval},
-                 %Data{data | stream_pid: pid, pre_online_check: :probing},
-                 [broadcast_fetch(false), schedule_fetch(@asleep_interval, data)]}
+                  :error ->
+                    {:next_state, {:offline, @asleep_interval},
+                     %Data{data | pre_online_check: :confirmed_real},
+                     [broadcast_fetch(false), schedule_fetch(0, data)]}
+                end
 
-              {%CarSettings{use_streaming_api: true}, _state, %Data{}} ->
+              {true, _state, %Data{}} ->
                 {:keep_state, data,
                  [broadcast_fetch(false), schedule_fetch(@asleep_interval, data)]}
 
-              {%CarSettings{}, _state, %Data{}} ->
+              {false, _state, %Data{}} ->
                 # when not using stream api the fetch is done differently, and
                 # %Vehicle{state: "online"} will always get vehicle_data which is handled above
                 Logger.warning("Discarded incomplete fetch result", car_id: data.car.id)
@@ -609,7 +633,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
       {:ok, %Vehicle{state: state} = vehicle} when state in ["offline", "asleep"] ->
         # disconnect stream in case we started it to detect real online
         # (in that case we won't go through Start / :offline or Start / :asleep)
-        :ok = disconnect_stream(data)
+        data = disconnect_stream(data)
 
         %Data{} =
           data =
@@ -618,7 +642,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
             %Data{} -> observe_response(vehicle, data)
           end
 
-        {:keep_state, %Data{data | pre_online_check: :idle, stream_pid: nil},
+        {:keep_state, %Data{data | pre_online_check: :idle},
          [
            broadcast_fetch(false),
            {:next_event, :internal, {:update, {String.to_existing_atom(state), vehicle}}},
@@ -645,7 +669,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
 
             {:ok, %Log.Drive{distance: km, duration_min: min}} = close_drive(drive, data)
 
-            :ok = disconnect_stream(data)
+            data = disconnect_stream(data)
 
             Logger.info("Driving / Aborted / #{km && round(km)} km – #{min} min",
               car_id: data.car.id
@@ -951,24 +975,6 @@ defmodule TeslaMate.Vehicles.Vehicle do
 
   #### Rest
 
-  def handle_event(:info, {:stream, msg}, _state, %Data{} = data)
-      when msg in [:too_many_disconnects, :tokens_expired] do
-    Logger.info("Creating new connection … ", car_id: data.car.id)
-
-    ref = Process.monitor(data.stream_pid)
-    :ok = disconnect_stream(data)
-
-    receive do
-      {:DOWN, ^ref, :process, _object, _reason} -> :ok
-    after
-      1000 -> :continue
-    end
-
-    {:ok, pid} = connect_stream(data)
-
-    {:keep_state, %{data | stream_pid: pid}}
-  end
-
   def handle_event(:info, {:stream, msg}, _state, data)
       when msg in [:vehicle_offline] do
     Logger.warning("Stream reports vehicle as offline, fetching vehicle state ...",
@@ -1000,6 +1006,22 @@ defmodule TeslaMate.Vehicles.Vehicle do
     :keep_state_and_data
   end
 
+  # The Session ended: by itself, by a crash or with its owner. It is not
+  # reopened here — a new one is built by the next accepted poll.
+  def handle_event(
+        :info,
+        {:DOWN, ref, :process, _pid, reason},
+        _state,
+        %Data{stream_ref: ref} = data
+      )
+      when is_reference(ref) do
+    if reason == :normal,
+      do: Logger.info("Stream ended", car_id: data.car.id),
+      else: Logger.warning("Stream ended abnormally", car_id: data.car.id)
+
+    {:keep_state, %Data{data | stream_pid: nil, stream_ref: nil}}
+  end
+
   def handle_event(:info, {:DOWN, r, :process, _, :normal}, _, %Data{task: %Task{ref: r}} = data) do
     Logger.warning("Cleared data.task!", car_id: data.car.id)
     {:keep_state, %Data{data | task: nil}}
@@ -1012,7 +1034,8 @@ defmodule TeslaMate.Vehicles.Vehicle do
   def handle_event(:info, %CarSettings{} = settings, state, %Data{} = data) do
     Logger.debug("Received settings: #{inspect(settings, pretty: true)}", car_id: data.car.id)
 
-    %Data{shown: old_shown, car: %Car{settings: old_settings}} = data
+    %Data{shown: old_shown} = data
+    old_wanted? = stream_wanted?(data)
 
     state =
       case state do
@@ -1020,41 +1043,27 @@ defmodule TeslaMate.Vehicles.Vehicle do
         s when is_atom(s) -> s
       end
 
-    stream_pid =
-      case {settings, state, data} do
-        {%CarSettings{use_streaming_api: false}, _state, %Data{stream_pid: pid}}
-        when is_pid(pid) ->
-          :ok = disconnect_stream(data)
-          nil
+    data = %Data{data | car: Map.put(data.car, :settings, settings)}
 
-        {%CarSettings{use_streaming_api: true}, _state, %Data{stream_pid: pid}}
-        when is_pid(pid) ->
-          pid
-
-        {%CarSettings{use_streaming_api: true}, state, %Data{stream_pid: nil}}
-        when state in [:online, :driving, :suspended] ->
-          {:ok, pid} = connect_stream(data)
-          pid
-
-        {%CarSettings{}, _state, %Data{}} ->
-          nil
+    data =
+      cond do
+        # A car that no longer takes part lets its Session go, asynchronously.
+        not stream_wanted?(data) -> disconnect_stream(data)
+        state in [:online, :driving, :suspended] -> ensure_stream(data)
+        true -> data
       end
-
-    data = %Data{data | car: Map.put(data.car, :settings, settings), stream_pid: stream_pid}
 
     # The elevation source switches with the setup: without streaming it is
     # the terrain elevation at the shown position, looked up now.
     shown =
-      case {old_settings, settings} do
-        {%CarSettings{use_streaming_api: true}, %CarSettings{use_streaming_api: false}} ->
-          lookup_terrain_elevation(data.shown, data)
-
-        {%CarSettings{}, %CarSettings{}} ->
-          data.shown
-      end
+      if old_wanted? and not stream_wanted?(data),
+        do: lookup_terrain_elevation(data.shown, data),
+        else: data.shown
 
     broadcast =
-      if shown_changed?(old_shown, shown, data, old_settings), do: [broadcast_summary()], else: []
+      if shown_changed?(old_shown, shown, data, old_wanted?),
+        do: [broadcast_summary()],
+        else: []
 
     {:keep_state, %Data{data | shown: shown}, broadcast}
   end
@@ -1188,7 +1197,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
     {:ok, %Log.State{start_date: last_state_change}} =
       call(data.deps.log, :start_state, [data.car, :asleep, date_opts(vehicle, data)])
 
-    :ok = disconnect_stream(data)
+    data = disconnect_stream(data)
 
     interval = asleep_interval(data)
 
@@ -1197,7 +1206,6 @@ defmodule TeslaMate.Vehicles.Vehicle do
        data
        | last_state_change: last_state_change,
          state_row_started: last_state_change,
-         stream_pid: nil,
          pre_online_check: :idle,
          initial_fetch?: false
      }, [broadcast_summary(), schedule_fetch(interval, data)]}
@@ -1209,7 +1217,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
     {:ok, %Log.State{start_date: last_state_change}} =
       call(data.deps.log, :start_state, [data.car, :offline, date_opts(vehicle, data)])
 
-    :ok = disconnect_stream(data)
+    data = disconnect_stream(data)
 
     interval = asleep_interval(data)
 
@@ -1218,7 +1226,6 @@ defmodule TeslaMate.Vehicles.Vehicle do
        data
        | last_state_change: last_state_change,
          state_row_started: last_state_change,
-         stream_pid: nil,
          pre_online_check: :idle,
          initial_fetch?: false
      }, [broadcast_summary(), schedule_fetch(interval, data)]}
@@ -1251,18 +1258,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
         {car, last_state_change}
       end)
 
-    stream_pid =
-      case data do
-        %Data{stream_pid: nil, car: %Car{settings: %CarSettings{use_streaming_api: true}}} ->
-          {:ok, pid} = connect_stream(data)
-          pid
-
-        %Data{stream_pid: pid} when is_pid(pid) ->
-          pid
-
-        %Data{} ->
-          nil
-      end
+    data = ensure_stream(data)
 
     # The open online row survives a transient state, so on the return its
     # start would send the published state start time backwards: the return
@@ -1276,7 +1272,6 @@ defmodule TeslaMate.Vehicles.Vehicle do
        | car: car,
          last_state_change: since,
          state_row_started: last_state_change,
-         stream_pid: stream_pid,
          initial_fetch?: false
      }, [broadcast_summary(), {:next_event, :internal, evt}, schedule_position_storing(data)]}
   end
@@ -1312,14 +1307,13 @@ defmodule TeslaMate.Vehicles.Vehicle do
         {:ok, update} =
           call(data.deps.log, :start_update, [data.car, [date: parse_timestamp(ts)]])
 
-        :ok = disconnect_stream(data)
+        data = disconnect_stream(data)
 
         {:next_state, :updating,
          %{
            data
            | last_state_change: state_change_date(vehicle, data),
              last_used: data.deps.clock.utc_now(),
-             stream_pid: nil,
              current_update: update
          }, [broadcast_summary(), schedule_fetch(15, data)]}
 
@@ -1341,7 +1335,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
         begin_charging(vehicle, data)
 
       _ ->
-        try_to_suspend(vehicle, state, data)
+        try_to_suspend(vehicle, state, ensure_stream(data))
     end
   end
 
@@ -1539,7 +1533,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
          {:next_event, :internal, {:update, {:online, now}}}}
 
       not is_nil(drv) ->
-        data = maybe_reconnect_stream(data)
+        data = ensure_stream(data)
 
         {:next_state, :driving,
          %{data | last_used: data.deps.clock.utc_now(), driving_status: :available},
@@ -1569,7 +1563,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
       ) do
     Logger.info("Vehicle is back online", car_id: data.car.id)
 
-    data = maybe_reconnect_stream(data)
+    data = ensure_stream(data)
 
     {:next_state, :driving,
      %{data | last_used: data.deps.clock.utc_now(), driving_status: :available},
@@ -1849,18 +1843,14 @@ defmodule TeslaMate.Vehicles.Vehicle do
   # without terrain data has no elevation.
   defp lookup_terrain_elevation(%ReadModel{} = shown, %Data{location_denied?: true}), do: shown
 
-  defp lookup_terrain_elevation(%ReadModel{} = shown, %Data{car: car}) do
+  defp lookup_terrain_elevation(%ReadModel{} = shown, %Data{} = data) do
     position = ReadModel.position(shown)
 
-    case {car.settings, position} do
-      {%CarSettings{use_streaming_api: true}, _position} ->
-        shown
-
-      {%CarSettings{}, :unobserved} ->
-        shown
-
-      {%CarSettings{}, _position} ->
-        if ReadModel.terrain_current?(shown), do: shown, else: put_terrain(shown, position)
+    cond do
+      stream_wanted?(data) -> shown
+      position == :unobserved -> shown
+      ReadModel.terrain_current?(shown) -> shown
+      true -> put_terrain(shown, position)
     end
   end
 
@@ -1877,23 +1867,17 @@ defmodule TeslaMate.Vehicles.Vehicle do
 
   # The shown elevation depends on the setup, so a settings change compares
   # the summary before and after it.
-  defp shown_changed?(
-         %ReadModel{} = old,
-         %ReadModel{} = new,
-         %Data{car: car},
-         old_settings \\ nil
-       ) do
-    old_settings = old_settings || car.settings
+  defp shown_changed?(%ReadModel{} = old, %ReadModel{} = new, %Data{} = data, old_wanted? \\ nil) do
+    old_wanted? = if is_nil(old_wanted?), do: stream_wanted?(data), else: old_wanted?
 
-    ReadModel.shown(old, old_settings.use_streaming_api) !=
-      ReadModel.shown(new, car.settings.use_streaming_api)
+    ReadModel.shown(old, old_wanted?) != ReadModel.shown(new, stream_wanted?(data))
   end
 
   defp to_float(%Decimal{} = value), do: Decimal.to_float(value)
   defp to_float(value), do: value
 
   defp summary(state, %Data{} = data) do
-    shown = ReadModel.shown(data.shown, data.car.settings.use_streaming_api)
+    shown = ReadModel.shown(data.shown, stream_wanted?(data))
 
     shown =
       if data.location_denied?,
@@ -1918,9 +1902,9 @@ defmodule TeslaMate.Vehicles.Vehicle do
     })
   end
 
-  defp fetch(%Data{car: car} = data, expected_state: expected_state) do
-    case car.settings do
-      %CarSettings{use_streaming_api: true} ->
+  defp fetch(%Data{} = data, expected_state: expected_state) do
+    case stream_wanted?(data) do
+      true ->
         allow_vehicle_data? =
           case expected_state do
             # will not go to real state :online unless a stream is received
@@ -1956,7 +1940,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
           fetch_vehicle_status(data)
         end
 
-      _ ->
+      false ->
         reachable? =
           case expected_state do
             :online -> true
@@ -2071,7 +2055,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
   defp insert_position(owner, position, %Data{deps: deps}),
     do: call(deps.log, :insert_position, [owner, position])
 
-  defp build_position(%Vehicle{} = vehicle, %Data{car: car}, opts) do
+  defp build_position(%Vehicle{} = vehicle, %Data{} = data, opts) do
     position = %{
       date: parse_timestamp(vehicle.drive_state.timestamp),
       latitude: vehicle.drive_state.latitude,
@@ -2102,11 +2086,11 @@ defmodule TeslaMate.Vehicles.Vehicle do
     }
 
     elevation =
-      case {car, Keyword.get(opts, :stream_gap?, false)} do
-        {%Car{settings: %CarSettings{use_streaming_api: true}}, false} ->
+      case {stream_wanted?(data), Keyword.get(opts, :stream_gap?, false)} do
+        {true, false} ->
           nil
 
-        {%Car{}, _stream_gap?} ->
+        {_wanted?, _stream_gap?} ->
           recorded_elevation(@terrain.get_elevation({position.latitude, position.longitude}))
       end
 
@@ -2206,14 +2190,14 @@ defmodule TeslaMate.Vehicles.Vehicle do
         |> Enum.join(" / ")
         |> Logger.info(car_id: data.car.id)
 
-        :ok = disconnect_stream(data)
+        # Charging is polled over REST: its Session is let go.
+        data = disconnect_stream(data)
 
         {:next_state, :charging,
          %Data{
            data
            | last_state_change: state_change_date(vehicle, data),
              last_used: data.deps.clock.utc_now(),
-             stream_pid: nil,
              current_charging_process: cproc
          },
          [
@@ -2333,8 +2317,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
       {:error, :unlocked} ->
         if suspend? and not service_mode?, do: Logger.warning("Unlocked ...", car_id: car.id)
 
-        {:keep_state_and_data,
-         [broadcast_summary(), schedule_fetch(default_interval() * i, data)]}
+        {:keep_state, data, [broadcast_summary(), schedule_fetch(default_interval() * i, data)]}
 
       :ok ->
         if suspend? do
@@ -2345,7 +2328,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
 
           case current_state do
             {:suspended, _} ->
-              {:keep_state_and_data, events}
+              {:keep_state, data, events}
 
             _ ->
               Logger.info("Suspending logging", car_id: car.id)
@@ -2354,8 +2337,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
                %Data{data | last_state_change: state_change_date(vehicle, data)}, events}
           end
         else
-          {:keep_state_and_data,
-           [broadcast_summary(), schedule_fetch(default_interval() * i, data)]}
+          {:keep_state, data, [broadcast_summary(), schedule_fetch(default_interval() * i, data)]}
         end
     end
   end
@@ -2592,42 +2574,75 @@ defmodule TeslaMate.Vehicles.Vehicle do
     last_response_time != nil and DateTime.compare(last_response_time, stream_data.time) == :gt
   end
 
-  defp streaming?(%Data{stream_pid: pid}), do: is_pid(pid) and Process.alive?(pid)
+  # A Session is open for a car that takes part in Fleet Telemetry.
+  defp streaming?(%Data{stream_pid: pid} = data),
+    do: is_pid(pid) and Process.alive?(pid) and stream_wanted?(data)
 
+  # Opens the Session of the car, which Fleet Telemetry keys by VIN. A Session
+  # that cannot start is no failure of the car: it keeps polling over REST and
+  # the next accepted poll tries again.
   defp connect_stream(%Data{car: car} = data) do
-    Logger.info("Stream connecting ...", car_id: car.id)
-
     me = self()
 
-    id =
-      if System.get_env("TESLA_WSS_USE_VIN") do
-        data.car.vin
-      else
-        data.car.vid
-      end
+    case call(data.deps.api, :stream, [car.vin, fn frame -> send(me, {:stream, frame}) end]) do
+      {:ok, pid} when is_pid(pid) ->
+        # The Session ends with this process, but its end must not end this
+        # one: it is a message, not an exit signal.
+        Process.unlink(pid)
+        ref = Process.monitor(pid)
 
-    call(data.deps.api, :stream, [
-      id,
-      fn stream_data -> send(me, {:stream, stream_data}) end
-    ])
-  end
+        Logger.info("Stream connected", car_id: car.id)
+        {:ok, %Data{data | stream_pid: pid, stream_ref: ref}}
 
-  defp disconnect_stream(%Data{stream_pid: nil}), do: :ok
-
-  defp disconnect_stream(%Data{stream_pid: pid} = data) when is_pid(pid) do
-    Logger.info("Stream disconnecting ...", car_id: data.car.id)
-    Stream.disconnect(pid)
-  end
-
-  defp maybe_reconnect_stream(%Data{car: %Car{settings: settings}} = data) do
-    case {settings, streaming?(data)} do
-      {%CarSettings{use_streaming_api: true}, false} ->
-        {:ok, pid} = connect_stream(data)
-        %Data{data | stream_pid: pid}
-
-      {%CarSettings{}, _} ->
-        data
+      {:error, reason} ->
+        Logger.warning("Stream not connected: #{stream_error(reason)}", car_id: car.id)
+        :error
     end
+  end
+
+  # Only the kind of the error is logged, never its details.
+  defp stream_error(reason) when is_atom(reason), do: reason
+  defp stream_error({reason, _details}) when is_atom(reason), do: reason
+  defp stream_error(_reason), do: :unknown
+
+  # The Session ends on a cast: this process never waits for it.
+  defp disconnect_stream(%Data{stream_pid: nil} = data), do: data
+
+  defp disconnect_stream(%Data{stream_pid: pid, stream_ref: ref} = data) when is_pid(pid) do
+    Logger.info("Stream disconnecting ...", car_id: data.car.id)
+
+    if is_reference(ref), do: Process.demonitor(ref, [:flush])
+    :ok = Session.disconnect(pid)
+
+    %Data{data | stream_pid: nil, stream_ref: nil}
+  end
+
+  # A poll that is accepted opens a Session when the car wants one and none is
+  # open — a failed connect is tried once more per accepted poll, not in a loop.
+  defp ensure_stream(%Data{} = data) do
+    cond do
+      not stream_wanted?(data) ->
+        data
+
+      streaming?(data) ->
+        data
+
+      true ->
+        data = drop_dead_stream(data)
+
+        case connect_stream(data) do
+          {:ok, %Data{} = data} -> data
+          :error -> data
+        end
+    end
+  end
+
+  # A pid that is no more alive is no Session; its DOWN message is still on the way.
+  defp drop_dead_stream(%Data{stream_pid: nil} = data), do: data
+
+  defp drop_dead_stream(%Data{stream_ref: ref} = data) do
+    if is_reference(ref), do: Process.demonitor(ref, [:flush])
+    %Data{data | stream_pid: nil, stream_ref: nil}
   end
 
   defp summary_topic(car_id) when is_number(car_id), do: "#{__MODULE__}/summary/#{car_id}"

@@ -13,6 +13,7 @@ defmodule ApiMock do
       :stub,
       :stub_ref,
       :held_sign_in,
+      stream: [:test_pid],
       observe_requests: false,
       sign_in: :ok,
       calls: [],
@@ -32,9 +33,31 @@ defmodule ApiMock do
   def get_vehicle_with_state(name, vin, opts),
     do: GenServer.call(name, {:get_vehicle_with_state, {:with_options, vin, opts}})
 
-  def stream(name, vid, receiver), do: GenServer.call(name, {:stream, vid, receiver})
+  # Like Session.start_link/1 the call runs in the vehicle: a stub is linked
+  # to the caller, so a vehicle that keeps that link dies with its stream.
+  def stream(name, vin, receiver) do
+    case GenServer.call(name, {:stream, vin, receiver}) do
+      {:ok, pid, true} ->
+        true = Process.link(pid)
+        {:ok, pid}
+
+      {:ok, pid, false} ->
+        {:ok, pid}
+
+      {:error, _reason} = error ->
+        error
+    end
+  end
 
   def sign_in(name, tokens), do: GenServer.call(name, {:sign_in, tokens})
+
+  # Ends a connection stub abnormally, like a crashing Session. The stub pid
+  # comes with {ApiMock, {:stream_stub, pid}} — the mock server itself may be
+  # parked inside a held event, so it takes no part in the crash.
+  def crash_stream(stub) when is_pid(stub) do
+    true = Process.exit(stub, :kill)
+    :ok
+  end
 
   # Replies of delivered user-action calls, in delivery order — the outer
   # behaviour of the action (what the UI would get back), captured by the
@@ -56,6 +79,7 @@ defmodule ApiMock do
       events: Keyword.get(opts, :events, []),
       vehicle: Keyword.get(opts, :vehicle),
       observe_requests: Keyword.get(opts, :observe_requests, false),
+      stream: opts |> Keyword.get(:stream, :test_pid) |> List.wrap(),
       sign_in: Keyword.get(opts, :sign_in, :ok)
     }
 
@@ -179,7 +203,7 @@ defmodule ApiMock do
     end
   end
 
-  def handle_call({:stream, _vid, _receiver} = event, _from, %State{} = state) do
+  def handle_call({:stream, _vin, _receiver} = event, _from, %State{} = state) do
     {reply, state} = connect_stream(event, state)
     {:reply, reply, state}
   end
@@ -201,34 +225,52 @@ defmodule ApiMock do
     {:noreply, state}
   end
 
-  # In a characterization replay (the :vehicle option is set) the stream is
-  # a connection stub per :stream answer — as in production one WebSockex
-  # process per connection, which exits after :disconnect. The stub records
-  # the vehicle's Stream.disconnect/1 cast here synchronously and then exits,
-  # so the vehicle's monitor gets a real DOWN without any wall-clock wait
-  # (the reconnect handler waits up to 1 s for it). Mock-based tests keep the
-  # test process as the stream pid and see the cast themselves. The connect
-  # is shared by the regular handler above and the proxy loop (await_proxy/6).
-  defp connect_stream({:stream, vid, receiver} = event, %State{pid: pid} = state) do
+  # The stream answers with what the :stream option lists, one answer per
+  # connect (the last one repeats): :test_pid, :stub or {:error, reason}.
+  # A stub is one connection process per answer — as in production one
+  # Session process per connection, which exits after the vehicle's
+  # disconnect cast. The stub records the cast here synchronously and then
+  # exits, so the vehicle's monitor gets a real DOWN without any wall-clock
+  # wait. A characterization replay (the :vehicle option is set) always uses
+  # stubs; mock-based tests keep the test process as the stream pid and see
+  # the cast themselves. The connect is shared by the regular handler above
+  # and the proxy loop (await_proxy/6).
+  defp connect_stream({:stream, vin, receiver} = event, %State{pid: pid} = state) do
     send(pid, {ApiMock, event})
 
-    state =
-      if state.vehicle do
-        stub = spawn_stub(self())
-        %State{state | stub: stub, stub_ref: Process.monitor(stub)}
-      else
-        %State{state | stub: pid}
-      end
+    {answer, state} = next_stream_answer(state)
 
-    {{:ok, state.stub},
-     %State{state | receiver: receiver, vid: vid} |> note_interaction({:stream, :connect})}
+    case answer do
+      {:error, _reason} = error ->
+        {error, state}
+
+      answer ->
+        {stub?, state} =
+          if answer == :stub or state.vehicle do
+            stub = spawn_stub(self())
+            # A characterization replay (the :vehicle option) has its own collector.
+            if is_nil(state.vehicle), do: send(pid, {ApiMock, {:stream_stub, stub}})
+            {true, %State{state | stub: stub, stub_ref: Process.monitor(stub)}}
+          else
+            {false, %State{state | stub: pid, stub_ref: nil}}
+          end
+
+        {{:ok, state.stub, stub?},
+         %State{state | receiver: receiver, vid: vin} |> note_interaction({:stream, :connect})}
+    end
   end
+
+  defp next_stream_answer(%State{stream: [answer]} = state), do: {answer, state}
+
+  defp next_stream_answer(%State{stream: [answer | rest]} = state),
+    do: {answer, %State{state | stream: rest}}
 
   defp spawn_stub(mock), do: spawn(fn -> stub_loop(mock) end)
 
+  # Session.disconnect/1 is a cast: the stub sees what a Session would.
   defp stub_loop(mock) do
     receive do
-      {:"$websockex_cast", :disconnect} ->
+      {:"$gen_cast", :disconnect} ->
         :ok = record_interaction(mock, {:stream, :disconnect})
 
       {:sync, from, ref} ->
@@ -436,16 +478,16 @@ defmodule ApiMock do
 
       {:"$gen_call", from, {:stream, _vid, _receiver} = event} ->
         # The vehicle's synchronous stream connect inside the handler (a
-        # settings toggle on, a reconnecting stream control): answered like
-        # the regular handler and attributed to last_served — the serve
+        # settings toggle on, a rebuild after the Session ended): answered
+        # like the regular handler and attributed to last_served — the serve
         # before the delivery.
         {reply, state} = connect_stream(event, state)
         GenServer.reply(from, reply)
         await_proxy(proxy, label, state, last, fetch, finish)
 
       {:"$gen_call", from, {:record, interaction}} ->
-        # The stub reporting the vehicle's Stream.disconnect/1 cast inside
-        # the handler (a settings toggle off, a reconnecting stream control).
+        # The stub reporting the vehicle's Session.disconnect/1 cast inside
+        # the handler (a settings toggle off, a Session rebuild).
         GenServer.reply(from, :ok)
         await_proxy(proxy, label, note_interaction(state, interaction), last, fetch, finish)
 

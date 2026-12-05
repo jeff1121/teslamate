@@ -1713,7 +1713,7 @@ defmodule TeslaMate.Characterization do
       {:awaits_vacuous?, _} ->
         flush_notifications()
 
-      {:"$websockex_cast", _} ->
+      {:"$gen_cast", :disconnect} ->
         flush_notifications()
     after
       0 -> :ok

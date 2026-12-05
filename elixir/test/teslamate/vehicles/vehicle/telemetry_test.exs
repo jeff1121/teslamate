@@ -1,0 +1,248 @@
+defmodule TeslaMate.Vehicles.Vehicle.TelemetryTest do
+  use TeslaMate.VehicleCase, async: false
+
+  import ExUnit.CaptureLog
+
+  alias TeslaMate.Log.{Car, Drive}
+  alias TeslaMate.Settings.CarSettings
+  alias TeslaMate.Vehicles.Vehicle
+  alias TeslaMate.Vehicles.Vehicle.Summary
+
+  # A VIN that differs from the Tesla vehicle id of the car.
+  @vin "5YJ3E1EA7KF000003"
+
+  defp ts, do: DateTime.to_unix(DateTime.utc_now(), :millisecond)
+
+  defp car(opts) do
+    %Car{
+      id: :rand.uniform(65536),
+      eid: 0,
+      vid: 1000,
+      vin: Keyword.fetch!(opts, :vin),
+      model: "3",
+      settings:
+        struct(CarSettings, %{
+          req_no_shift_state_reading: false,
+          req_no_temp_reading: false,
+          req_not_unlocked: true
+        })
+    }
+  end
+
+  describe "global telemetry off" do
+    @tag :capture_log
+    test "an asleep car with use_streaming_api: true wakes up over REST, without a stream probe",
+         %{test: name} do
+      now = ts()
+
+      events = [
+        {:get_vehicle, {:ok, %TeslaApi.Vehicle{state: "asleep"}}},
+        # A bare "online" is the state itself: the data fetch follows at once.
+        {:get_vehicle, {:ok, %TeslaApi.Vehicle{state: "online"}}},
+        {:get_vehicle_with_state, {:ok, online_event(now)}},
+        fn -> Process.sleep(10_000) end
+      ]
+
+      :ok = start_vehicle(name, events, telemetry: [enabled: false])
+
+      assert_receive {:start_state, car, :asleep, date: _}
+      assert_receive {:start_state, ^car, :online, date: _}, 1_000
+      assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
+
+      refute_receive {ApiMock, {:stream, _vin, _receiver}}, 50
+    end
+
+    @tag :capture_log
+    test "an online car starts no stream and keeps the saved per-car setting", %{test: name} do
+      now = ts()
+
+      events = [
+        {:ok, online_event(now)},
+        {:ok, online_event(now + 1)},
+        fn -> Process.sleep(10_000) end
+      ]
+
+      :ok = start_vehicle(name, events, telemetry: [enabled: false], observe_requests: true)
+
+      assert_receive {:start_state, _car, :online, date: _}
+      assert_receive {ApiMock, {:get_vehicle_with_state, "1000"}}
+
+      refute_receive {ApiMock, {:stream, _vin, _receiver}}, 50
+
+      assert %Summary{car: %Car{settings: %CarSettings{use_streaming_api: true}}} =
+               Vehicle.summary(name)
+    end
+
+    @tag :capture_log
+    test "a settings change to use_streaming_api: true starts no stream", %{test: name} do
+      now = ts()
+
+      events = [
+        {:ok, online_event(now)},
+        {:ok, online_event(now + 1)},
+        fn -> Process.sleep(10_000) end
+      ]
+
+      :ok =
+        start_vehicle(name, events,
+          telemetry: [enabled: false],
+          settings: %{use_streaming_api: false}
+        )
+
+      assert_receive {:start_state, car, :online, date: _}
+
+      send(name, Map.put(car.settings, :use_streaming_api, true))
+      :sys.get_state(name)
+
+      refute_receive {ApiMock, {:stream, _vin, _receiver}}, 50
+    end
+  end
+
+  describe "global telemetry off: terrain elevation" do
+    setup do
+      TerrainMock.declare([{{0.1, 0.1}, {:ok, 42}}])
+      on_exit(fn -> TerrainMock.declare([]) end)
+    end
+
+    @tag :capture_log
+    test "polled positions get the terrain elevation although the car's setting is true",
+         %{test: name} do
+      now = ts()
+
+      events = [
+        {:ok, online_event(now)},
+        {:ok, drive_event(now + 1, "D", 30)},
+        {:ok, drive_event(now + 2, "D", 30)},
+        {:ok, drive_event(now + 3, "P", 0)},
+        fn -> Process.sleep(10_000) end
+      ]
+
+      :ok = start_vehicle(name, events, telemetry: [enabled: false])
+
+      [d1, d2, d3] = Enum.map(1..3, &DateTime.from_unix!(now + &1, :millisecond))
+
+      assert_receive {:start_state, car, :online, date: _}
+      assert_receive {:start_drive, ^car}
+      assert_receive {:insert_position, %Drive{} = drive, %{date: ^d1, elevation: 42}}
+      assert_receive {:insert_position, ^drive, %{date: ^d2, elevation: 42}}
+      assert_receive {:insert_position, ^drive, %{date: ^d3, elevation: 42}}
+
+      assert_receive {:pubsub, {:broadcast, _, _, %Summary{elevation: 42}}}
+    end
+  end
+
+  describe "global telemetry on" do
+    @tag :capture_log
+    test "connects the Session by VIN, not by the Tesla vehicle id", %{test: name} do
+      now = ts()
+      events = [{:ok, online_event(now)}, {:ok, online_event(now + 1)}]
+
+      :ok = start_vehicle(name, events, car: car(vin: @vin))
+
+      assert_receive {ApiMock, {:stream, @vin, receiver}} when is_function(receiver, 1)
+    end
+
+    @tag :capture_log
+    test "a Session that cannot start leaves the car polling over REST", %{test: name} do
+      now = ts()
+
+      events = [
+        {:ok, online_event(now)},
+        {:ok, online_event(now + 1)},
+        {:ok, online_event(now + 2)},
+        fn -> Process.sleep(10_000) end
+      ]
+
+      :ok =
+        start_vehicle(name, events,
+          car: car(vin: @vin),
+          stream: [{:error, :telemetry_unavailable}],
+          observe_requests: true
+        )
+
+      vehicle = Process.whereis(name)
+
+      assert_receive {:start_state, _car, :online, date: _}
+      assert_receive {ApiMock, {:stream, @vin, _receiver}}
+      assert_receive {ApiMock, {:get_vehicle_with_state, @vin}}
+      assert_receive {ApiMock, {:get_vehicle_with_state, @vin}}
+
+      # The state machine neither crashed nor was restarted.
+      assert Process.whereis(name) == vehicle
+      assert %Summary{state: :online} = Vehicle.summary(name)
+    end
+
+    test "a failed connect logs no VIN", %{test: name} do
+      now = ts()
+      events = [{:ok, online_event(now)}, {:ok, online_event(now + 1)}]
+
+      log =
+        capture_log([level: :debug], fn ->
+          :ok =
+            start_vehicle(name, events,
+              car: car(vin: @vin),
+              stream: [{:error, :telemetry_disabled}]
+            )
+
+          assert_receive {ApiMock, {:stream, @vin, _receiver}}
+          assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
+          assert_receive {ApiMock, {:stream, @vin, _receiver}}
+        end)
+
+      refute log =~ @vin
+    end
+
+    @tag :capture_log
+    test "a Session that dies is rebuilt on a later poll, not at once", %{test: name} do
+      now = ts()
+
+      events = [
+        {:ok, online_event(now)},
+        {:ok, online_event(now + 1)},
+        held({:ok, online_event(now + 2)}),
+        {:ok, online_event(now + 3)},
+        fn -> Process.sleep(10_000) end
+      ]
+
+      :ok = start_vehicle(name, events, car: car(vin: @vin), stream: [:stub])
+
+      vehicle = Process.whereis(name)
+
+      assert_receive {:start_state, _car, :online, date: _}
+      assert_receive {ApiMock, {:stream, @vin, _receiver}}
+      assert_receive {ApiMock, {:stream_stub, stub}}
+      assert_receive :continue?
+
+      :ok = ApiMock.crash_stream(stub)
+      :sys.get_state(name)
+
+      # The vehicle went down neither with the Session nor did it open another.
+      assert Process.whereis(name) == vehicle
+      refute_receive {ApiMock, {:stream, _vin, _receiver}}, 50
+
+      send(:"api_#{name}", :continue)
+
+      # The next accepted poll opens a new Session — once.
+      assert_receive {ApiMock, {:stream, @vin, _receiver}}
+      refute_receive {ApiMock, {:stream, _vin, _receiver}}, 50
+      assert Process.whereis(name) == vehicle
+    end
+
+    @tag :capture_log
+    test "turning use_streaming_api off disconnects the Session asynchronously",
+         %{test: name} do
+      now = ts()
+      events = [{:ok, online_event(now)}, {:ok, online_event(now + 1)}]
+
+      :ok = start_vehicle(name, events, car: car(vin: @vin))
+
+      assert_receive {:start_state, car, :online, date: _}
+      assert_receive {ApiMock, {:stream, @vin, _receiver}}
+      refute_stream_disconnected(20)
+
+      send(name, Map.put(car.settings, :use_streaming_api, false))
+
+      assert_stream_disconnected()
+    end
+  end
+end

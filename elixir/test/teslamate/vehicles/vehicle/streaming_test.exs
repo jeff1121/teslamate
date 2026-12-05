@@ -661,7 +661,7 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
       assert_receive {:find_address, %{latitude: +0.0}, checked_out?: false}
       assert_receive {:start_charging_process, ^car, %{latitude: +0.0}, [address_id: 1]}
       assert_receive {:insert_charge, cproc, %{date: _, charge_energy_added: +0.0}}
-      assert_receive {:"$websockex_cast", :disconnect}
+      assert_stream_disconnected()
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :charging}}}
 
       assert_receive {:insert_charge, ^cproc, %{date: _, charge_energy_added: 1.0}}
@@ -713,7 +713,7 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
       send(:"api_#{name}", :continue)
 
       assert_receive {:start_state, ^car, :asleep, [date: _]}
-      assert_receive {:"$websockex_cast", :disconnect}
+      assert_stream_disconnected()
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :asleep}}}
 
       refute_receive _
@@ -874,7 +874,7 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
     assert_receive {:start_charging_process, ^car, %{latitude: +0.0}, [address_id: 1]}
 
     assert_receive {:insert_charge, _cproc, %{date: _, charge_energy_added: +0.0}}
-    assert_receive {:"$websockex_cast", :disconnect}
+    assert_stream_disconnected()
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :charging}}}
 
@@ -901,7 +901,7 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 
       assert_receive {:start_update, ^car_id, date: _}
-      assert_receive {:"$websockex_cast", :disconnect}
+      assert_stream_disconnected()
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :updating}}}
 
