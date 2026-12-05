@@ -37,7 +37,6 @@ defmodule TeslaMate.Vehicles.Vehicle.ChargingSyncTest do
              assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
              assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :charging}}}
              assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :charging}}}
-             assert_stream_disconnected()
 
              refute_receive _
            end) =~

@@ -307,14 +307,6 @@
       "stream": "connect"
     },
     {
-      "after_serve": 2,
-      "stream": "disconnect"
-    },
-    {
-      "after_serve": 3,
-      "stream": "connect"
-    },
-    {
       "after_serve": 4,
       "stream": "disconnect"
     }

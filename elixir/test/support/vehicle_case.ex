@@ -87,9 +87,7 @@ defmodule TeslaMate.VehicleCase do
     :ok
   end
 
-  # The vehicle's stream is torn down with the Session's own contract: an
-  # asynchronous `Session.disconnect/1` cast to the stream pid, which in a
-  # mock-based test is the test process.
+  # 在測試程序觀察 Session.disconnect/1 的非同步中斷契約。
   def assert_stream_disconnected(timeout \\ nil) do
     if timeout,
       do: assert_receive({:"$gen_cast", :disconnect}, timeout),

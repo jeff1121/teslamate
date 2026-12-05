@@ -7,7 +7,6 @@ defmodule ApiMock do
       :events,
       :pending_vehicle_data,
       :receiver,
-      :vid,
       :vehicle,
       :last_served,
       :stub,
@@ -33,8 +32,7 @@ defmodule ApiMock do
   def get_vehicle_with_state(name, vin, opts),
     do: GenServer.call(name, {:get_vehicle_with_state, {:with_options, vin, opts}})
 
-  # Like Session.start_link/1 the call runs in the vehicle: a stub is linked
-  # to the caller, so a vehicle that keeps that link dies with its stream.
+  # 比照 Session.start_link/1，替身連結呼叫者，讓測試驗證車輛是否正確解除連結。
   def stream(name, vin, receiver) do
     case GenServer.call(name, {:stream, vin, receiver}) do
       {:ok, pid, true} ->
@@ -51,9 +49,7 @@ defmodule ApiMock do
 
   def sign_in(name, tokens), do: GenServer.call(name, {:sign_in, tokens})
 
-  # Ends a connection stub abnormally, like a crashing Session. The stub pid
-  # comes with {ApiMock, {:stream_stub, pid}} — the mock server itself may be
-  # parked inside a held event, so it takes no part in the crash.
+  # 模擬 Session 異常終止。由測試直接結束已回報的替身，不必等待扣住請求的 API mock。
   def crash_stream(stub) when is_pid(stub) do
     true = Process.exit(stub, :kill)
     :ok
@@ -225,17 +221,10 @@ defmodule ApiMock do
     {:noreply, state}
   end
 
-  # The stream answers with what the :stream option lists, one answer per
-  # connect (the last one repeats): :test_pid, :stub or {:error, reason}.
-  # A stub is one connection process per answer — as in production one
-  # Session process per connection, which exits after the vehicle's
-  # disconnect cast. The stub records the cast here synchronously and then
-  # exits, so the vehicle's monitor gets a real DOWN without any wall-clock
-  # wait. A characterization replay (the :vehicle option is set) always uses
-  # stubs; mock-based tests keep the test process as the stream pid and see
-  # the cast themselves. The connect is shared by the regular handler above
-  # and the proxy loop (await_proxy/6).
-  defp connect_stream({:stream, vin, receiver} = event, %State{pid: pid} = state) do
+  # 每次連線依 :stream 選項回應，最後一項可重複使用。特徵化測試每次都開替身，
+  # 替身收到中斷通知後記錄互動、發出真正的 DOWN；單車測試預設由測試程序接收通知。
+  # 一般處理函式與重播代理共用此連線介面。
+  defp connect_stream({:stream, _vin, receiver} = event, %State{pid: pid} = state) do
     send(pid, {ApiMock, event})
 
     {answer, state} = next_stream_answer(state)
@@ -248,7 +237,7 @@ defmodule ApiMock do
         {stub?, state} =
           if answer == :stub or state.vehicle do
             stub = spawn_stub(self())
-            # A characterization replay (the :vehicle option) has its own collector.
+            # 特徵化重播由自己的收集器觀察互動。
             if is_nil(state.vehicle), do: send(pid, {ApiMock, {:stream_stub, stub}})
             {true, %State{state | stub: stub, stub_ref: Process.monitor(stub)}}
           else
@@ -256,7 +245,7 @@ defmodule ApiMock do
           end
 
         {{:ok, state.stub, stub?},
-         %State{state | receiver: receiver, vid: vin} |> note_interaction({:stream, :connect})}
+         %State{state | receiver: receiver} |> note_interaction({:stream, :connect})}
     end
   end
 
@@ -267,7 +256,7 @@ defmodule ApiMock do
 
   defp spawn_stub(mock), do: spawn(fn -> stub_loop(mock) end)
 
-  # Session.disconnect/1 is a cast: the stub sees what a Session would.
+  # 以 Session.disconnect/1 的非同步訊息測試正式中斷契約。
   defp stub_loop(mock) do
     receive do
       {:"$gen_cast", :disconnect} ->
@@ -481,7 +470,7 @@ defmodule ApiMock do
         %State{} = state = state |> sync_stream() |> mark_served(event)
         await_proxy(proxy, label, advance_event(state), result, fetch, finish)
 
-      {:"$gen_call", from, {:stream, _vid, _receiver} = event} ->
+      {:"$gen_call", from, {:stream, _vin, _receiver} = event} ->
         # The vehicle's synchronous stream connect inside the handler (a
         # settings toggle on, a rebuild after the Session ended): answered
         # like the regular handler and attributed to last_served — the serve

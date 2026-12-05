@@ -511,22 +511,6 @@
     {
       "after_serve": 1,
       "stream": "connect"
-    },
-    {
-      "after_serve": 2,
-      "stream": "disconnect"
-    },
-    {
-      "after_serve": 3,
-      "stream": "connect"
-    },
-    {
-      "after_serve": 6,
-      "stream": "disconnect"
-    },
-    {
-      "after_serve": 8,
-      "stream": "connect"
     }
   ],
   "mqtt": {

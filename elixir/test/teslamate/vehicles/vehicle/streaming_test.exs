@@ -9,7 +9,7 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
   alias TeslaMate.Vehicles.Vehicle
   alias TeslaApi.Stream
 
-  defp stream(name, data) do
+  defp stream(func, data) do
     base_attrs = %{
       shift_state: nil,
       est_lat: 42.10,
@@ -26,21 +26,20 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
       time: nil
     }
 
-    send(name, {:stream, struct!(Stream.Data, Map.merge(base_attrs, data))})
+    func.(struct!(Stream.Data, Map.merge(base_attrs, data)))
   end
 
-  # Sends frames without a shift state until the deadline, each processed
-  # before the next, and fails on any fetch served before the deadline.
-  defp stream_until(name, deadline) do
+  # 退避期間透過目前 Session 的接收器送入停車提示，過早的 REST 呼叫即判定失敗。
+  defp stream_until(name, func, deadline) do
     if System.monotonic_time(:millisecond) < deadline do
-      stream(name, %{time: DateTime.utc_now()})
+      stream(func, %{shift_state: "P", time: DateTime.utc_now()})
       :sys.get_state(name)
 
       receive do
         {:vehicle_data, served_at, _result} when served_at < deadline ->
           flunk("fetched #{deadline - served_at} ms before the Retry-After deadline")
       after
-        10 -> stream_until(name, deadline)
+        10 -> stream_until(name, func, deadline)
       end
     else
       :ok
@@ -55,12 +54,12 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
     assert_receive {ApiMock, {:stream, _eid, func}} when is_function(func)
 
     assert_receive :continue?
-    stream(name, %{shift_state: "D", est_lat: 0.1, est_lng: 0.1, elevation: 7, time: now})
+    stream(func, %{shift_state: "D", est_lat: 0.1, est_lng: 0.1, elevation: 7, time: now})
     assert_receive {:start_drive, ^car}
     assert_receive {:insert_position, %Drive{} = drive, %{date: ^now, elevation: 7}}
     send(:"api_#{name}", :continue)
 
-    drive
+    {drive, func}
   end
 
   defp date(ts), do: DateTime.from_unix!(ts, :millisecond)
@@ -106,7 +105,7 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 
       assert_receive :continue?
-      stream(name, %{shift_state: "P", time: now})
+      stream(func, %{shift_state: "P", time: now})
 
       # A frame as new as the poll is the later arrival: shown at once.
       assert_receive {:pubsub,
@@ -115,7 +114,7 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
 
       refute_receive _
 
-      stream(name, %{shift_state: "D", speed: 10, power: 5, elevation: 1, time: now})
+      stream(func, %{shift_state: "D", speed: 10, power: 5, elevation: 1, time: now})
 
       # No transient summary: broadcast once the drive has started
       assert_receive {:start_drive, ^car}
@@ -139,7 +138,7 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
                power: 5
              }
 
-      stream(name, %{
+      stream(func, %{
         shift_state: "D",
         speed: 15,
         power: 10,
@@ -154,7 +153,7 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
       assert_receive {:pubsub,
                       {:broadcast, _, _, %Summary{state: :driving, speed: 24, power: 10}}}
 
-      stream(name, %{
+      stream(func, %{
         shift_state: "N",
         speed: 20,
         power: 2,
@@ -168,7 +167,7 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
 
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :driving, speed: 32, power: 2}}}
 
-      stream(name, %{
+      stream(func, %{
         shift_state: "R",
         speed: 3,
         power: 1,
@@ -183,7 +182,7 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :driving, speed: 5, power: 1}}}
 
       send(:"api_#{name}", :continue)
-      stream(name, %{shift_state: "P", speed: nil, power: nil, elevation: 5, time: now})
+      stream(func, %{shift_state: "P", speed: nil, power: nil, elevation: 5, time: now})
 
       assert_receive {:pubsub,
                       {:broadcast, _, _,
@@ -227,7 +226,7 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
                       {:broadcast, _, _,
                        %Summary{state: :online, geofence: %GeoFence{name: "South Pole"}}}}
 
-      stream(name, %{shift_state: "D", est_lat: 90, est_lng: 45, time: now})
+      stream(func, %{shift_state: "D", est_lat: 90, est_lng: 45, time: now})
       assert_receive {:start_drive, ^car}
       assert_receive {:insert_position, drive, %{latitude: 90, longitude: 45}}
 
@@ -235,18 +234,18 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
                       {:broadcast, _, _,
                        %Summary{state: :driving, geofence: %GeoFence{name: "South Pole"}}}}
 
-      stream(name, %{shift_state: "D", est_lat: 90, est_lng: 45.01, time: now})
+      stream(func, %{shift_state: "D", est_lat: 90, est_lng: 45.01, time: now})
       assert_receive {:insert_position, ^drive, %{latitude: 90, longitude: 45.01}}
 
       assert_receive {:pubsub,
                       {:broadcast, _, _,
                        %Summary{state: :driving, geofence: %GeoFence{name: "Garage"}}}}
 
-      stream(name, %{shift_state: "D", est_lat: 90, est_lng: 45.1, time: now})
+      stream(func, %{shift_state: "D", est_lat: 90, est_lng: 45.1, time: now})
       assert_receive {:insert_position, ^drive, %{latitude: 90, longitude: 45.1}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :driving, geofence: nil}}}
 
-      stream(name, %{shift_state: "D", est_lat: 90, est_lng: 45, time: now})
+      stream(func, %{shift_state: "D", est_lat: 90, est_lng: 45, time: now})
       assert_receive {:insert_position, ^drive, %{latitude: 90, longitude: 45}}
 
       assert_receive {:pubsub,
@@ -254,8 +253,7 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
                        %Summary{state: :driving, geofence: %GeoFence{name: "South Pole"}}}}
     end
 
-    # Every frame without D/N/R schedules an immediate fetch while driving;
-    # none of them may fetch before the Retry-After of a 429 has passed.
+    # 即使遙測提出停車提示，任何詳細查詢仍須等限流退避期滿。
     @tag :capture_log
     test "waits for the Retry-After of a 429 although frames keep arriving", %{test: name} do
       test_pid = self()
@@ -279,11 +277,12 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
 
       :ok = start_vehicle(name, events)
 
+      assert_receive {ApiMock, {:stream, _, func}}
       assert_receive {:start_drive, _car}
       assert_receive {:vehicle_data, rejected_at, {:error, :too_many_requests, ^retry_after}}
       deadline = rejected_at + retry_after
 
-      :ok = stream_until(name, deadline)
+      :ok = stream_until(name, func, deadline)
 
       assert_receive {:vehicle_data, fetched_at, {:ok, _vehicle}}
       assert fetched_at >= deadline
@@ -337,19 +336,19 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
       assert_receive {ApiMock, {:stream, _eid, func}} when is_function(func)
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 
-      stream(name, %{shift_state: "D", time: d1})
+      stream(func, %{shift_state: "D", time: d1})
       assert_receive {:start_drive, ^car}
       assert_receive {:insert_position, drive, %{date: ^d1}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :driving, elevation: 10}}}
 
-      stream(name, %{shift_state: "D", time: d2})
+      stream(func, %{shift_state: "D", time: d2})
       assert_receive {:insert_position, ^drive, %{date: ^d2}}
 
       assert_receive :continue?
       refute_receive _
 
       assert capture_log(@log_opts, fn ->
-               stream(name, %{shift_state: "P", speed: nil, power: nil, time: d3})
+               stream(func, %{shift_state: "P", speed: nil, power: nil, time: d3})
 
                assert_receive {:pubsub,
                                {:broadcast, _, _,
@@ -441,7 +440,7 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
       refute_receive _
 
       assert capture_log(@log_opts, fn ->
-               stream(name, %{shift_state: "P", time: DateTime.add(now, -1, :second)})
+               stream(func, %{shift_state: "P", time: DateTime.add(now, -1, :second)})
 
                # The drive fields are older than the poll's; its charge state is
                # dated 0, so the frame's battery level is the newest.
@@ -482,7 +481,7 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
       ]
 
       :ok = start_vehicle(name, events)
-      drive = start_streamed_drive(name, now)
+      {drive, _func} = start_streamed_drive(name, now)
 
       d1 = date(now_ts + 1)
       d2 = date(now_ts + 2)
@@ -512,7 +511,7 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
       ]
 
       :ok = start_vehicle(name, events)
-      drive = start_streamed_drive(name, now)
+      {drive, func} = start_streamed_drive(name, now)
 
       d1 = date(now_ts + 1)
       d2 = date(now_ts + 2)
@@ -522,7 +521,7 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
       assert_receive {:insert_position, ^drive, %{date: ^d2, elevation: nil}}
 
       assert_receive :continue?
-      stream(name, %{shift_state: "D", est_lat: 0.1, est_lng: 0.1, elevation: 8, time: d2})
+      stream(func, %{shift_state: "D", est_lat: 0.1, est_lng: 0.1, elevation: 8, time: d2})
       assert_receive {:insert_position, ^drive, %{date: ^d2, elevation: 8}}
       send(:"api_#{name}", :continue)
 
@@ -546,7 +545,7 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
       ]
 
       :ok = start_vehicle(name, events)
-      drive = start_streamed_drive(name, now)
+      {drive, func} = start_streamed_drive(name, now)
 
       [d1, d2, d3, d4, d5, d6] = Enum.map(1..6, &date(now_ts + &1))
 
@@ -555,7 +554,7 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
       assert_receive {:insert_position, ^drive, %{date: ^d3, elevation: 42}}
 
       assert_receive :continue?
-      stream(name, %{shift_state: "D", est_lat: 0.1, est_lng: 0.1, elevation: 8, time: d3})
+      stream(func, %{shift_state: "D", est_lat: 0.1, est_lng: 0.1, elevation: 8, time: d3})
       assert_receive {:insert_position, ^drive, %{date: ^d3, elevation: 8}}
       send(:"api_#{name}", :continue)
 
@@ -654,14 +653,13 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 
       assert_receive :continue?
-      stream(name, %{shift_state: nil, power: -1, time: now})
+      stream(func, %{shift_state: nil, power: -1, time: now})
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online, power: -1}}}
       send(:"api_#{name}", :continue)
 
       assert_receive {:find_address, %{latitude: +0.0}, checked_out?: false}
       assert_receive {:start_charging_process, ^car, %{latitude: +0.0}, [address_id: 1]}
       assert_receive {:insert_charge, cproc, %{date: _, charge_energy_added: +0.0}}
-      assert_stream_disconnected()
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :charging}}}
 
       assert_receive {:insert_charge, ^cproc, %{date: _, charge_energy_added: 1.0}}
@@ -673,7 +671,6 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
 
       assert_receive {:start_state, car, :online, date: _}
       assert_receive {:insert_position, ^car, %{}}
-      assert_receive {ApiMock, {:stream, _eid, func}} when is_function(func)
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
@@ -707,7 +704,7 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
       assert_receive {:insert_position, ^car, %{}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :suspended}}}
 
-      send(name, {:stream, :inactive})
+      func.(:inactive)
 
       assert_receive :continue?
       send(:"api_#{name}", :continue)
@@ -751,7 +748,7 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :suspended}}}
 
       assert capture_log(@log_opts, fn ->
-               stream(name, %{shift_state: "D", time: DateTime.add(now, -1, :millisecond)})
+               stream(func, %{shift_state: "D", time: DateTime.add(now, -1, :millisecond)})
 
                # 串流幀的駕駛資料比輪詢舊，但輪詢的充電狀態時間是 0，
                # 所以電量採用較新的串流幀；位置仍保留輪詢的 0.0，不被舊幀的 42.1 覆蓋。
@@ -792,7 +789,7 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
     assert_receive {:insert_position, ^car, %{}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :suspended}}}
 
-    stream(name, %{
+    stream(func, %{
       shift_state: "P",
       speed: 0,
       power: 0,
@@ -806,7 +803,7 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
 
     refute_receive _
 
-    stream(name, %{
+    stream(func, %{
       shift_state: "D",
       speed: 50,
       power: 5,
@@ -865,7 +862,7 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
     assert_receive {:insert_position, ^car, %{}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :suspended}}}
 
-    stream(name, %{shift_state: nil, power: -5, time: DateTime.add(now, 2, :millisecond)})
+    stream(func, %{shift_state: nil, power: -5, time: DateTime.add(now, 2, :millisecond)})
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online, power: -5}}}
     assert_receive :continue?
     send(:"api_#{name}", :continue)
@@ -874,7 +871,6 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
     assert_receive {:start_charging_process, ^car, %{latitude: +0.0}, [address_id: 1]}
 
     assert_receive {:insert_charge, _cproc, %{date: _, charge_energy_added: +0.0}}
-    assert_stream_disconnected()
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :charging}}}
 
@@ -906,7 +902,7 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :updating}}}
 
       # 更新期間已關閉 Session，晚到的舊訊號不得改變車輛摘要。
-      stream(name, %{time: DateTime.utc_now()})
+      stream(func, %{time: DateTime.utc_now()})
       :sys.get_state(name)
       refute_receive {:pubsub, {:broadcast, _, _, %Summary{latitude: 42.1}}}, 60
     end

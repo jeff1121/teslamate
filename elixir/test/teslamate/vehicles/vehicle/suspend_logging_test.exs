@@ -361,7 +361,6 @@ defmodule TeslaMate.Vehicles.Vehicle.SuspendLoggingTest do
     assert_receive {:start_charging_process, ^car, %{latitude: +0.0, longitude: +0.0},
                     [address_id: 1]}
 
-    assert_stream_disconnected()
     assert_receive {:insert_charge, cproc, %{date: _, charge_energy_added: 1.5}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :charging, since: s1}}}
     # The Charging payload carries the online payload's timestamp: same state start time.
@@ -373,7 +372,6 @@ defmodule TeslaMate.Vehicles.Vehicle.SuspendLoggingTest do
 
     d1 = DateTime.from_unix!(now_ts + 1, :millisecond)
     assert_receive {:start_state, ^car, :online, date: ^d1}
-    assert_receive {ApiMock, {:stream, "1000", _}}
     assert_receive {:insert_position, ^car, %{}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online, since: s2}}}
     assert s2 == d1

@@ -36,7 +36,7 @@ defmodule TeslaMate.Vehicles.Vehicle.TelemetryTest do
     def fetch_timeout(n, unit), do: Clock.Scaled.fetch_timeout(n, unit)
   end
 
-  # A VIN that differs from the Tesla vehicle id of the car.
+  # VIN 與 Tesla 的數值車輛識別碼不同。
   @vin "5YJ3E1EA7KF000003"
 
   defp ts, do: DateTime.to_unix(DateTime.utc_now(), :millisecond)
@@ -57,15 +57,15 @@ defmodule TeslaMate.Vehicles.Vehicle.TelemetryTest do
     }
   end
 
-  describe "global telemetry off" do
+  describe "全域遙測停用" do
     @tag :capture_log
-    test "an asleep car with use_streaming_api: true wakes up over REST, without a stream probe",
+    test "全域停用時，仍以 REST 喚醒已儲存串流設定的車輛",
          %{test: name} do
       now = ts()
 
       events = [
         {:get_vehicle, {:ok, %TeslaApi.Vehicle{state: "asleep"}}},
-        # A bare "online" is the state itself: the data fetch follows at once.
+        # 一般狀態顯示在線時，直接由 REST 補齊詳細車況。
         {:get_vehicle, {:ok, %TeslaApi.Vehicle{state: "online"}}},
         {:get_vehicle_with_state, {:ok, online_event(now)}},
         fn -> Process.sleep(10_000) end
@@ -81,7 +81,7 @@ defmodule TeslaMate.Vehicles.Vehicle.TelemetryTest do
     end
 
     @tag :capture_log
-    test "an online car starts no stream and keeps the saved per-car setting", %{test: name} do
+    test "停用遙測時不建立 Session，保留已儲存的單車設定", %{test: name} do
       now = ts()
 
       events = [
@@ -102,7 +102,7 @@ defmodule TeslaMate.Vehicles.Vehicle.TelemetryTest do
     end
 
     @tag :capture_log
-    test "a settings change to use_streaming_api: true starts no stream", %{test: name} do
+    test "全域停用時，即使開啟單車設定也不建立 Session", %{test: name} do
       now = ts()
 
       events = [
@@ -126,14 +126,14 @@ defmodule TeslaMate.Vehicles.Vehicle.TelemetryTest do
     end
   end
 
-  describe "global telemetry off: terrain elevation" do
+  describe "全域遙測停用時的地形海拔" do
     setup do
       TerrainMock.declare([{{0.1, 0.1}, {:ok, 42}}])
       on_exit(fn -> TerrainMock.declare([]) end)
     end
 
     @tag :capture_log
-    test "polled positions get the terrain elevation although the car's setting is true",
+    test "保留單車串流設定時，純 REST 位置仍可補齊地形海拔",
          %{test: name} do
       now = ts()
 
@@ -159,7 +159,7 @@ defmodule TeslaMate.Vehicles.Vehicle.TelemetryTest do
     end
   end
 
-  describe "global telemetry on" do
+  describe "全域遙測啟用" do
     @tag :capture_log
     test "只有車速、未含功率的遙測也能確認車輛醒來", %{test: name} do
       now = ts()
@@ -224,7 +224,82 @@ defmodule TeslaMate.Vehicles.Vehicle.TelemetryTest do
     end
 
     @tag :capture_log
-    test "connects the Session by VIN, not by the Tesla vehicle id", %{test: name} do
+    test "重建 Session 後不接收前一條連線晚到的觀測", %{test: name} do
+      now = ts()
+      :ok = start_vehicle(name, [{:ok, online_event(now)}], car: car(vin: @vin))
+      assert_receive {:start_state, car, :online, date: _}
+      assert_receive {ApiMock, {:stream, @vin, old}}
+
+      send(name, %{car.settings | use_streaming_api: false})
+      assert_stream_disconnected()
+      send(name, %{car.settings | use_streaming_api: true})
+      assert_receive {ApiMock, {:stream, @vin, current}}
+
+      time = DateTime.from_unix!(now, :millisecond)
+      old.(%Observation{time: time, soc: 15})
+      :sys.get_state(name)
+      refute_receive {:pubsub, {:broadcast, _, _, %Summary{battery_level: 15}}}, 50
+
+      current.(%Observation{time: time, soc: 62})
+      assert_receive {:pubsub, {:broadcast, _, _, %Summary{battery_level: 62}}}
+    end
+
+    @tag :capture_log
+    test "P 檔的充電訊號只在首次出現時提前查詢", %{test: name} do
+      now = ts()
+      initial = online_event(now)
+      response = online_event(now, display_name: "已接受 REST 回應")
+      events = [{:ok, initial}, held({:ok, response}), held({:ok, response})]
+      :ok = start_vehicle(name, events, car: car(vin: @vin), deps_clock: ProbeClock)
+      assert_receive {ApiMock, {:stream, @vin, receiver}}
+      assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
+      time = DateTime.from_unix!(now, :millisecond)
+
+      receiver.(%Observation{time: time, shift_state: "P", power: -5})
+      assert_receive :continue?
+      send(:"api_#{name}", :continue)
+      assert_receive {:pubsub, {:broadcast, _, _, %Summary{display_name: "已接受 REST 回應"}}}
+
+      receiver.(%Observation{time: time, shift_state: "P", power: -6})
+      refute_receive :continue?, 80
+    end
+
+    @tag :capture_log
+    test "充電期間仍收到遙測電量，並降低 REST 輪詢頻率", %{test: name} do
+      now = ts()
+
+      events = [
+        {:ok, online_event(now)},
+        {:ok, charging_event(now + 1, "Charging", 0.0)},
+        held({:ok, charging_event(now + 3, "Charging", 0.1)})
+      ]
+
+      :ok =
+        start_vehicle(name, events,
+          car: car(vin: @vin),
+          telemetry: [connected: true],
+          deps_clock: DrivePollingClock
+        )
+
+      assert_receive {ApiMock, {:stream, @vin, receiver}}
+
+      receiver.(%Observation{
+        time: DateTime.from_unix!(now, :millisecond),
+        shift_state: "P",
+        power: -5
+      })
+
+      assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :charging}}}
+
+      receiver.(%Observation{time: DateTime.from_unix!(now + 2, :millisecond), soc: 63})
+      assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :charging, battery_level: 63}}}
+      refute_receive :continue?, 180
+      assert_receive :continue?
+      send(:"api_#{name}", :continue)
+    end
+
+    @tag :capture_log
+    test "以 VIN 而不是數值識別碼建立 Session", %{test: name} do
       now = ts()
       events = [{:ok, online_event(now)}, {:ok, online_event(now + 1)}]
 
@@ -234,7 +309,7 @@ defmodule TeslaMate.Vehicles.Vehicle.TelemetryTest do
     end
 
     @tag :capture_log
-    test "a Session that cannot start leaves the car polling over REST", %{test: name} do
+    test "Session 無法啟動時持續 REST 輪詢", %{test: name} do
       now = ts()
 
       events = [
@@ -258,12 +333,12 @@ defmodule TeslaMate.Vehicles.Vehicle.TelemetryTest do
       assert_receive {ApiMock, {:get_vehicle_with_state, @vin}}
       assert_receive {ApiMock, {:get_vehicle_with_state, @vin}}
 
-      # The state machine neither crashed nor was restarted.
+      # 車輛狀態機沒有崩潰或重新啟動。
       assert Process.whereis(name) == vehicle
       assert %Summary{state: :online} = Vehicle.summary(name)
     end
 
-    test "a failed connect logs no VIN", %{test: name} do
+    test "連線失敗的日誌不含 VIN", %{test: name} do
       now = ts()
       events = [{:ok, online_event(now)}, {:ok, online_event(now + 1)}]
 
@@ -284,7 +359,7 @@ defmodule TeslaMate.Vehicles.Vehicle.TelemetryTest do
     end
 
     @tag :capture_log
-    test "a Session that dies is rebuilt on a later poll, not at once", %{test: name} do
+    test "Session 異常結束後由後續輪詢重建，不立即反覆連線", %{test: name} do
       now = ts()
 
       events = [
@@ -307,20 +382,20 @@ defmodule TeslaMate.Vehicles.Vehicle.TelemetryTest do
       :ok = ApiMock.crash_stream(stub)
       :sys.get_state(name)
 
-      # The vehicle went down neither with the Session nor did it open another.
+      # Session 結束不會終止車輛，也不會立即重開。
       assert Process.whereis(name) == vehicle
       refute_receive {ApiMock, {:stream, _vin, _receiver}}, 50
 
       send(:"api_#{name}", :continue)
 
-      # The next accepted poll opens a new Session — once.
+      # 下一筆接受的輪詢回應只建立一次 Session。
       assert_receive {ApiMock, {:stream, @vin, _receiver}}
       refute_receive {ApiMock, {:stream, _vin, _receiver}}, 50
       assert Process.whereis(name) == vehicle
     end
 
     @tag :capture_log
-    test "turning use_streaming_api off disconnects the Session asynchronously",
+    test "關閉單車串流設定時非同步結束 Session",
          %{test: name} do
       now = ts()
       events = [{:ok, online_event(now)}, {:ok, online_event(now + 1)}]

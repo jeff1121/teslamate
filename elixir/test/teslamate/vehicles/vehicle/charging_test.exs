@@ -44,8 +44,6 @@ defmodule TeslaMate.Vehicles.Vehicle.ChargingTest do
     assert_receive {:start_charging_process, ^car, %{latitude: +0.0, longitude: +0.0},
                     [address_id: 1]}
 
-    assert_stream_disconnected()
-
     assert_receive {:insert_charge, %ChargingProcess{id: _process_id} = cproc,
                     %{
                       date: _,
@@ -92,7 +90,6 @@ defmodule TeslaMate.Vehicles.Vehicle.ChargingTest do
 
     start_date = DateTime.from_unix!(now_ts + 4, :millisecond)
     assert_receive {:start_state, ^car, :online, date: ^start_date}
-    assert_receive {ApiMock, {:stream, "1000", _}}
     assert_receive {:insert_position, ^car, %{}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online, since: s2}}}
     assert s2 == start_date
@@ -147,8 +144,6 @@ defmodule TeslaMate.Vehicles.Vehicle.ChargingTest do
     assert_receive {:start_charging_process, ^car, %{latitude: +0.0, longitude: +0.0},
                     [address_id: 1]}
 
-    assert_stream_disconnected()
-
     assert_receive {:insert_charge, %ChargingProcess{id: _cproc_id} = cproc,
                     %{date: _, charge_energy_added: 0.1}}
 
@@ -166,7 +161,6 @@ defmodule TeslaMate.Vehicles.Vehicle.ChargingTest do
 
     start_date = DateTime.from_unix!(now_ts + 4, :millisecond)
     assert_receive {:start_state, ^car, :online, date: ^start_date}
-    assert_receive {ApiMock, {:stream, "1000", _}}
     assert_receive {:insert_position, ^car, %{}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 
@@ -252,7 +246,6 @@ defmodule TeslaMate.Vehicles.Vehicle.ChargingTest do
     assert_receive {:start_charging_process, ^car, %{latitude: +0.0, longitude: +0.0},
                     [address_id: 1]}
 
-    assert_stream_disconnected()
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :charging}}}
     assert_receive {:insert_charge, _charging_event, %{date: _, charge_energy_added: 22}}
 
@@ -287,8 +280,6 @@ defmodule TeslaMate.Vehicles.Vehicle.ChargingTest do
     assert_receive {:start_charging_process, ^car, %{latitude: +0.0, longitude: +0.0},
                     [address_id: 1]}
 
-    assert_stream_disconnected()
-
     assert_receive {:insert_charge, %ChargingProcess{id: _cproc_id} = cproc,
                     %{date: _, charge_energy_added: 0.1}}
 
@@ -297,6 +288,7 @@ defmodule TeslaMate.Vehicles.Vehicle.ChargingTest do
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :charging}}}
     assert_receive {:complete_charging_process, ^cproc}
     assert_receive {:start_state, ^car, :asleep, [date: _]}
+    assert_stream_disconnected()
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :asleep}}}
 
     refute_receive _

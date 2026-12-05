@@ -1,12 +1,9 @@
 defmodule TelemetryMock do
   @moduledoc """
-  The vehicle's view of the global Fleet Telemetry state, as an injected
-  dependency (`:deps_telemetry`), so a test never changes the application
-  environment.
+  注入 `:deps_telemetry` 以模擬全域 Fleet Telemetry 狀態，不改應用程式環境。
 
-  By default telemetry is enabled but the broker is not connected: the
-  vehicle opens a telemetry session, while the longer REST intervals stay off
-  until a test connects the broker with `put/2`.
+  預設啟用遙測但 broker 未連線；車輛可以開啟 Session，但不會延長 REST 輪詢。
+  測試可用 `put/3` 模擬 broker 連線。
   """
 
   use Agent
@@ -23,8 +20,7 @@ defmodule TelemetryMock do
   def put(name, key, value) when key in [:enabled, :connected],
     do: Agent.update(name, &Map.put(&1, key, value))
 
-  # The stateless default of a vehicle that a test starts through the
-  # supervision of `Vehicles` (see VehicleMock): enabled, broker not connected.
+  # Vehicles 啟動的測試車輛預設啟用遙測，但不連 broker。
   def enabled?(:default), do: true
   def enabled?(name), do: Agent.get(name, & &1.enabled)
 

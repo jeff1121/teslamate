@@ -418,7 +418,6 @@ defmodule TeslaMate.Vehicles.Vehicle.SuspendTest do
     assert_receive {:start_charging_process, ^car, %{latitude: +0.0, longitude: +0.0},
                     [address_id: 1]}
 
-    assert_stream_disconnected()
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :charging}}}
     assert_receive {:insert_position, ^car, %{}}
     assert_receive {:insert_charge, charge_id, %{date: _, charge_energy_added: 0.1}}
@@ -426,12 +425,11 @@ defmodule TeslaMate.Vehicles.Vehicle.SuspendTest do
     assert_receive {:complete_charging_process, ^charge_id}
 
     assert_receive {:start_state, ^car, :online, date: _}
-    assert_receive {ApiMock, {:stream, "1000", _}}
     assert_receive {:insert_position, ^car, %{}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 
-    # ...
+    # 充電結束不重開仍存活的遙測 Session。
 
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :suspended}}}
     assert_receive {:insert_position, ^car, %{}}

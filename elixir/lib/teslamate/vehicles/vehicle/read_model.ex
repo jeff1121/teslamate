@@ -160,7 +160,14 @@ defmodule TeslaMate.Vehicles.Vehicle.ReadModel do
   defp select_elevation(%{elevation: elevation} = fields, true) when not is_nil(elevation),
     do: Map.delete(fields, :terrain_elevation)
 
-  defp select_elevation(fields, _streaming?) do
+  defp select_elevation(fields, true) do
+    case Map.pop(fields, :terrain_elevation) do
+      {nil, fields} -> fields
+      {terrain, fields} -> Map.put(fields, :elevation, terrain)
+    end
+  end
+
+  defp select_elevation(fields, false) do
     case Map.pop(fields, :terrain_elevation, :unobserved) do
       {:unobserved, fields} -> Map.delete(fields, :elevation)
       {terrain, fields} -> Map.put(fields, :elevation, terrain)

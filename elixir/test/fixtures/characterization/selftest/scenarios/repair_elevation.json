@@ -11,7 +11,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Harness self-test — machinery evidence, not a behaviour contract. Exercises the elevation repair event: with streaming on but no stream frame, two D polls and the closing P poll make a drive without stream positions. The first two polls are stored without elevation and not looked up, the declared terrain row of the P poll cannot answer its lookup at insert, so the drive closes with no position elevation and an ascent and descent of 0. The repair runs one pass of the production Terrain between two serves, with the real Log, on the replay clock — the drive dated 2024 lies in the pass's window only on that clock — and with TerrainMock answering the declared rows: all three positions of the drive carry the terrain elevations (40, 55, 50) and the drive's ascent (15) and descent (5) are recomputed; the car positions keep no elevation and the repair leaves no calls section. The asleep terminal is reached from :online and is therefore awaited.",
+  "description": "重播工具自我測試：沒有原始串流海拔時，讓三個行駛位置在即時摘要與寫入時查詢不到海拔。之後在重播時鐘上執行正式 Terrain 修復，三筆行駛位置才取得 40、55、50 公尺並重新計算爬升 15、下降 5 公尺；修復不補寫車輛位置。",
   "events": [
     {
       "snapshot": true,
@@ -229,18 +229,20 @@
     {
       "elevation": 40,
       "latitude": 52.52,
-      "longitude": 13.36
+      "longitude": 13.36,
+      "unavailable_lookups": 2
     },
     {
       "elevation": 55,
       "latitude": 52.53,
-      "longitude": 13.37
+      "longitude": 13.37,
+      "unavailable_lookups": 2
     },
     {
       "elevation": 50,
       "latitude": 52.54,
       "longitude": 13.38,
-      "unavailable_lookups": 1
+      "unavailable_lookups": 3
     }
   ]
 }

@@ -96,11 +96,7 @@
       "stream": "connect"
     },
     {
-      "after_serve": 1,
-      "stream": "disconnect"
-    },
-    {
-      "after_serve": 1,
+      "after_serve": 2,
       "stream": "connect"
     }
   ],
