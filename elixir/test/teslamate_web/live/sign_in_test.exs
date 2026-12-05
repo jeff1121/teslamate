@@ -45,11 +45,26 @@ defmodule TeslaMateWeb.SignInLiveTest do
     refute_receive {ApiMock, {:sign_in, _tokens}}, 50
   end
 
+  test "欄位驗證與重繪不把已貼入的權杖寫回頁面", %{conn: conn} do
+    assert {:ok, view, html} = live(conn, "/sign_in")
+    assert has_element?(view, "#tokens input[type=password][name='tokens[access]']")
+    assert has_element?(view, "#tokens input[type=password][name='tokens[refresh]']")
+    refute html =~ "synthetic-client-id"
+    refute html =~ "docs.teslamate.org/docs/installation/tokens"
+
+    html = view |> token_form() |> render_change()
+    refute html =~ "$access"
+    refute html =~ "$refresh"
+  end
+
+  defp token_form(view),
+    do: form(view, "#tokens", tokens: %{access: "$access", refresh: "$refresh"})
+
   defp submit_tokens(conn) do
     assert {:ok, view, _html} = live(conn, "/sign_in")
 
-    render_change(view, :validate, %{tokens: %{access: "$access", refresh: "$refresh"}})
-    render_submit(view, :sign_in, %{})
+    view |> token_form() |> render_change()
+    view |> token_form() |> render_submit()
 
     assert_receive {ApiMock,
                     {:sign_in, %TeslaMate.Auth.Tokens{access: "$access", refresh: "$refresh"}}}
@@ -72,13 +87,34 @@ defmodule TeslaMateWeb.SignInLiveTest do
 
   @tag sign_in:
          {:error,
-          %TeslaApi.Error{reason: :token_refresh, message: "redirected to https://example.com"}}
-  test "names the cause if the tokens could not be checked", %{conn: conn} do
+          %TeslaApi.Error{reason: :token_refresh, message: "synthetic-upstream-sensitive-body"}}
+  test "權杖刷新失敗不顯示上游的原始錯誤", %{conn: conn} do
     view = submit_tokens(conn)
 
     eventually(fn ->
-      assert render(view) =~ "Token refresh failed: redirected to https://example.com"
+      assert has_element?(view, "#fleet-sign-in-error", "Token refresh failed.")
+      refute render(view) =~ "synthetic-upstream-sensitive-body"
     end)
+  end
+
+  for {reason, message} <- [
+        {:missing_client_id, "Set TESLA_FLEET_CLIENT_ID"},
+        {:incorrect_region, "different Fleet region"},
+        {:missing_required_scope, "vehicle_device_data"},
+        {:partner_not_registered, "Complete Partner registration"}
+      ] do
+    @tag sign_in: {:error, %TeslaApi.Error{reason: reason, message: "synthetic-upstream-error"}}
+    test "以固定指引呈現 #{reason}", %{conn: conn} do
+      view = submit_tokens(conn)
+      eventually(fn -> assert has_element?(view, "#fleet-sign-in-error", unquote(message)) end)
+      refute render(view) =~ "synthetic-upstream-error"
+    end
+  end
+
+  test "缺權杖的直接登入事件不進入 API", %{conn: conn} do
+    assert {:ok, view, _html} = live(conn, "/sign_in")
+    render_submit(view, :sign_in, %{tokens: %{access: "", refresh: "$refresh"}})
+    refute_receive {ApiMock, {:sign_in, _tokens}}, 50
   end
 
   @tag sign_in: {:error, :already_signed_in}
