@@ -68,6 +68,10 @@ defmodule TeslaMateWeb.SettingsLiveTest do
     assert has_element?(view, "#fleet-usage-vehicle_data [data-field=remaining]", "8")
     assert has_element?(view, "#fleet-usage-vehicle_data [data-field=reset]", "30")
     refute html =~ token
+
+    assert {:ok, translated, _html} = live(conn, "/settings?locale=zh_Hant")
+    assert has_element?(translated, "table[aria-describedby=fleet-usage-help] th", "請求數")
+    assert has_element?(translated, "table[aria-describedby=fleet-usage-help] th", "剩餘額度")
   end
 
   @tag :capture_log

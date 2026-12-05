@@ -1017,14 +1017,14 @@ msgid "No Fleet token is loaded."
 msgstr ""
 
 #: lib/teslamate_web/live/settings_live/index.html.heex:68
-#, elixir-autogen, elixir-format, fuzzy
+#, elixir-autogen, elixir-format
 msgid "Remaining"
-msgstr "남은 시간"
+msgstr ""
 
 #: lib/teslamate_web/live/settings_live/index.html.heex:64
-#, elixir-autogen, elixir-format, fuzzy
+#, elixir-autogen, elixir-format
 msgid "Requests"
-msgstr "필수요구사항"
+msgstr ""
 
 #: lib/teslamate_web/live/signin_live/index.html.heex:33
 #, elixir-autogen, elixir-format

@@ -1015,14 +1015,14 @@ msgid "No Fleet token is loaded."
 msgstr "尚未載入 Fleet 權杖。"
 
 #: lib/teslamate_web/live/settings_live/index.html.heex:68
-#, elixir-autogen, elixir-format, fuzzy
+#, elixir-autogen, elixir-format
 msgid "Remaining"
-msgstr "剩餘時間"
+msgstr "剩餘額度"
 
 #: lib/teslamate_web/live/settings_live/index.html.heex:64
-#, elixir-autogen, elixir-format, fuzzy
+#, elixir-autogen, elixir-format
 msgid "Requests"
-msgstr "休眠條件"
+msgstr "請求數"
 
 #: lib/teslamate_web/live/signin_live/index.html.heex:33
 #, elixir-autogen, elixir-format
