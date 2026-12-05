@@ -370,7 +370,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
   end
 
   def handle_event({:call, from}, :suspend_logging, _online, %Data{car: car} = data) do
-    with {:ok, vehicle} <- fetch_strict(car.eid, data.deps),
+    with {:ok, vehicle} <- fetch_strict(car.vin, data.deps),
          :ok <- can_fall_asleep(vehicle, data) do
       Logger.info("Suspending logging [Triggered manually]", car_id: car.id)
 
@@ -1865,9 +1865,9 @@ defmodule TeslaMate.Vehicles.Vehicle do
           end
 
         if allow_vehicle_data? do
-          fetch_with_reachable_assumption(car.eid, deps)
+          fetch_with_reachable_assumption(car.vin, deps)
         else
-          call(deps.api, :get_vehicle, [car.eid])
+          call(deps.api, :get_vehicle, [car.vin])
         end
 
       _ ->
@@ -1884,29 +1884,29 @@ defmodule TeslaMate.Vehicles.Vehicle do
           end
 
         if reachable? do
-          fetch_with_reachable_assumption(car.eid, deps)
+          fetch_with_reachable_assumption(car.vin, deps)
         else
-          fetch_with_unreachable_assumption(car.eid, deps)
+          fetch_with_unreachable_assumption(car.vin, deps)
         end
     end
   end
 
-  defp fetch_with_reachable_assumption(id, deps) do
-    with {:error, :vehicle_unavailable} <- call(deps.api, :get_vehicle_with_state, [id]) do
-      call(deps.api, :get_vehicle, [id])
+  defp fetch_with_reachable_assumption(vin, deps) do
+    with {:error, :vehicle_unavailable} <- call(deps.api, :get_vehicle_with_state, [vin]) do
+      call(deps.api, :get_vehicle, [vin])
     end
   end
 
-  defp fetch_with_unreachable_assumption(id, deps) do
-    with {:ok, %Vehicle{state: "online"}} <- call(deps.api, :get_vehicle, [id]) do
-      call(deps.api, :get_vehicle_with_state, [id])
+  defp fetch_with_unreachable_assumption(vin, deps) do
+    with {:ok, %Vehicle{state: "online"}} <- call(deps.api, :get_vehicle, [vin]) do
+      call(deps.api, :get_vehicle_with_state, [vin])
     end
   end
 
-  defp fetch_strict(id, deps) do
+  defp fetch_strict(vin, deps) do
     alias Vehicle, as: V
 
-    case call(deps.api, :get_vehicle_with_state, [id]) do
+    case call(deps.api, :get_vehicle_with_state, [vin]) do
       {:ok, %V{drive_state: %Drive{}, charge_state: %Charge{}, climate_state: %Climate{}} = v} ->
         {:ok, v}
 

@@ -13,6 +13,7 @@ defmodule ApiMock do
       :stub,
       :stub_ref,
       :held_sign_in,
+      observe_requests: false,
       sign_in: :ok,
       calls: [],
       interactions: []
@@ -50,6 +51,7 @@ defmodule ApiMock do
       pid: Keyword.fetch!(opts, :pid),
       events: Keyword.get(opts, :events, []),
       vehicle: Keyword.get(opts, :vehicle),
+      observe_requests: Keyword.get(opts, :observe_requests, false),
       sign_in: Keyword.get(opts, :sign_in, :ok)
     }
 
@@ -62,6 +64,7 @@ defmodule ApiMock do
         _from,
         %State{pending_vehicle_data: {id, result}} = state
       ) do
+    report_request(state, :get_vehicle_with_state, id)
     {:reply, result, advance_event(state)}
   end
 
@@ -134,6 +137,7 @@ defmodule ApiMock do
 
   def handle_call({action, id}, _from, %State{events: [event | _events]} = state)
       when action in [:get_vehicle, :get_vehicle_with_state] do
+    report_request(state, action, id)
     result = exec(event, action)
     %State{} = state = state |> sync_stream() |> mark_served(event)
 
@@ -489,6 +493,12 @@ defmodule ApiMock do
     do: snapshot?(event)
 
   defp snapshot?(_event), do: false
+
+  defp report_request(%State{observe_requests: true, pid: pid}, action, id) do
+    send(pid, {__MODULE__, {action, id}})
+  end
+
+  defp report_request(_state, _action, _id), do: :ok
 
   defp advance_event(%State{events: [_event]} = state),
     do: %State{state | pending_vehicle_data: nil}

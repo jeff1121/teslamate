@@ -292,7 +292,7 @@ defmodule TeslaMate.VehiclesTest do
         |> Car.changeset(%{vid: 333_333, eid: 2_222_222, vin: "1234"})
         |> Log.create_or_update_car()
 
-      with_mock Api, list_vehicles: fn -> {:ok, []} end do
+      with_mock Api, list_vehicles_for_startup: fn -> {:ok, []} end do
         now_ts = DateTime.utc_now() |> DateTime.to_unix(:millisecond)
 
         {:ok, _pid} =
@@ -315,7 +315,7 @@ defmodule TeslaMate.VehiclesTest do
 
       now_ts = DateTime.utc_now() |> DateTime.to_unix(:millisecond)
 
-      with_mock Api, list_vehicles: fn -> {:error, :not_signed_in} end do
+      with_mock Api, list_vehicles_for_startup: fn -> {:error, :not_signed_in} end do
         {:ok, _pid} =
           start_supervised(
             {ApiMock, name: :api_vehicle, events: [{:ok, online_event(now_ts)}], pid: self()}

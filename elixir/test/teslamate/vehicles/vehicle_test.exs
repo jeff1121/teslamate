@@ -6,6 +6,19 @@ defmodule TeslaMate.Vehicles.VehicleTest do
   alias TeslaMate.Log.{Car, Drive, Update}
 
   describe "starting" do
+    test "以車輛 VIN 查詢狀態及即時資料", %{test: name} do
+      timestamp = DateTime.utc_now() |> DateTime.to_unix(:millisecond)
+
+      :ok =
+        start_vehicle(name, [{:ok, online_event(timestamp)}],
+          observe_requests: true,
+          settings: %{use_streaming_api: false}
+        )
+
+      assert_receive {ApiMock, {:get_vehicle, "1000"}}
+      assert_receive {ApiMock, {:get_vehicle_with_state, "1000"}}
+    end
+
     test "does not fetch again after an import completes", %{test: name} do
       parent = self()
 

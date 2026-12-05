@@ -43,23 +43,28 @@ defmodule TeslaMate.Api do
 
   ## State
 
-  def list_vehicles(name \\ @name) do
+  def list_vehicles(name \\ @name), do: fetch_vehicle_list(name, false)
+
+  @doc "啟動時僅預載已在線的車輛；重載清單不另查即時資料。"
+  def list_vehicles_for_startup(name \\ @name), do: fetch_vehicle_list(name, true)
+
+  defp fetch_vehicle_list(name, preload?) do
+    with {:ok, auth} <- fetch_auth(name),
+         {:ok, vehicles} <- TeslaApi.Vehicle.list(auth) |> handle_result(auth, name) do
+      {:ok, if(preload?, do: preload_vehicles(vehicles, auth), else: vehicles)}
+    end
+  end
+
+  def get_vehicle(name \\ @name, vin) do
     with {:ok, auth} <- fetch_auth(name) do
-      TeslaApi.Vehicle.list(auth)
+      TeslaApi.Vehicle.get(auth, vin)
       |> handle_result(auth, name)
     end
   end
 
-  def get_vehicle(name \\ @name, id) do
+  def get_vehicle_with_state(name \\ @name, vin) do
     with {:ok, auth} <- fetch_auth(name) do
-      TeslaApi.Vehicle.get(auth, id)
-      |> handle_result(auth, name)
-    end
-  end
-
-  def get_vehicle_with_state(name \\ @name, id) do
-    with {:ok, auth} <- fetch_auth(name) do
-      TeslaApi.Vehicle.get_with_state(auth, id)
+      TeslaApi.Vehicle.get_with_state(auth, vin)
       |> handle_result(auth, name)
     end
   end
@@ -342,11 +347,6 @@ defmodule TeslaMate.Api do
         {:error, reason}
 
       {:ok, vehicles} when is_list(vehicles) ->
-        vehicles =
-          vehicles
-          |> Task.async_stream(&preload_vehicle(&1, auth), timeout: 32_500)
-          |> Enum.map(fn {:ok, vehicle} -> vehicle end)
-
         {:ok, vehicles}
 
       {:ok, %TeslaApi.Vehicle{} = vehicle} ->
@@ -403,18 +403,38 @@ defmodule TeslaMate.Api do
     end
   end
 
-  defp preload_vehicle(%TeslaApi.Vehicle{state: "online", id: id} = vehicle, auth) do
-    case TeslaApi.Vehicle.get_with_state(auth, id) do
-      {:ok, %TeslaApi.Vehicle{} = vehicle} ->
-        vehicle
+  defp preload_vehicles(vehicles, auth) do
+    preloaded =
+      Task.async_stream(vehicles, &preload_vehicle(&1, auth),
+        timeout: 40_000,
+        on_timeout: :kill_task
+      )
 
-      {:error, reason} ->
-        Logger.warning("TeslaApi.Error / #{inspect(reason, pretty: true)}")
+    Enum.zip_with(vehicles, preloaded, fn
+      _original, {:ok, vehicle} -> vehicle
+      original, {:exit, _reason} -> original
+    end)
+  end
+
+  defp preload_vehicle(%TeslaApi.Vehicle{state: "online", vin: vin} = vehicle, auth) do
+    case TeslaApi.Vehicle.get_with_state(auth, vin, include_location: not vehicle.hide_private) do
+      {:ok, %TeslaApi.Vehicle{} = details} ->
+        %TeslaApi.Vehicle{
+          details
+          | id: vehicle.id,
+            vehicle_id: vehicle.vehicle_id,
+            vin: vin,
+            state: vehicle.state,
+            display_name: details.display_name || vehicle.display_name,
+            hide_private: vehicle.hide_private or details.hide_private
+        }
+
+      {:error, _reason} ->
         vehicle
     end
   end
 
-  defp preload_vehicle(%TeslaApi.Vehicle{} = vehicle, _state), do: vehicle
+  defp preload_vehicle(%TeslaApi.Vehicle{} = vehicle, _auth), do: vehicle
 
   defp fuse_name(name), do: :"#{name}.unauthorized"
 end
