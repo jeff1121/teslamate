@@ -22,6 +22,7 @@
 - [x] Compose 預設、`telemetry` profile、認證覆寫檔皆通過 `config --quiet`；以合成環境核對必需的 Fleet 鍵確實傳入 TeslaMate，沒有傳入代理權杖或 `Tesla-oauth` Client Secret。未啟動容器。
 - [x] 全庫 `treefmt`、typos、REUSE 與 Docusaurus 本機建置通過，未發佈網站。`elixir/lib/` 和 `elixir/config/` 指定 Owners／Proxy／WebSocket 路徑無匹配。Rust 離線測試 11 項、Clippy 通過；workflow 離線 zizmor 無未抑制通報（14 筆抑制）。
 - [x] 本機 CodeQL 的 Actions、JavaScript、Rust 各 0 項；以相同離線基線比對，OSV 既有 2 項、Trivy 既有相依 1 項及設定 4 項，均無新增。這是原始碼與相依設定的比較，不表示沒有既存問題。
+- [x] 在 `aceb6452` 複驗三份根目錄 Compose 組態及三份網站範例（Docker、Traefik、Apache）。網站範例在合成測試中只將 Fleet Client ID／區域交給 TeslaMate，缺部署映像時不會回退上游 `latest`，不啟動遙測。Docusaurus、全庫格式／拼字／授權檢查與離線安全基線比對重驗通過；與完整程式驗證快照相比，僅 Markdown／MDX 有變動。
 
 本機未啟動 Docker 引擎，**未建置或掃描 TeslaMate／Grafana 完整成品映像**，也未上傳 SARIF。實際部署前仍需在部署提交的遠端 CI 查驗成品。本次另有已確認的官方 Fleet Telemetry 映像安全門檻，不隨原始碼驗證通過而解除。
 
