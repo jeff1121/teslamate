@@ -62,7 +62,7 @@ defmodule TeslaMate.ApiTest do
          send(pid, {TeslaApi.Vehicle, {:get, auth, id}})
          {:ok, %TeslaApi.Vehicle{id: id}}
        end,
-       get_with_state: fn auth, id ->
+       get_with_state: fn auth, id, _opts ->
          send(pid, {TeslaApi.Vehicle, {:get_with_state, auth, id}})
          {:ok, %TeslaApi.Vehicle{id: id}}
        end
@@ -1056,7 +1056,7 @@ defmodule TeslaMate.ApiTest do
            get: fn _, _ ->
              {:error, %TeslaApi.Error{reason: :unauthorized, env: %Tesla.Env{}}}
            end,
-           get_with_state: fn _, _ ->
+           get_with_state: fn _, _, _ ->
              {:error, %TeslaApi.Error{reason: :unauthorized, env: %Tesla.Env{}}}
            end
          ]}
@@ -1128,7 +1128,7 @@ defmodule TeslaMate.ApiTest do
            get: fn _, _ ->
              {:error, %TeslaApi.Error{reason: :unauthorized, env: %Tesla.Env{}}}
            end,
-           get_with_state: fn _, _ ->
+           get_with_state: fn _, _, _ ->
              {:error, %TeslaApi.Error{reason: :unauthorized, env: %Tesla.Env{}}}
            end
          ]}
@@ -1155,7 +1155,7 @@ defmodule TeslaMate.ApiTest do
         {TeslaApi.Vehicle, [],
          [
            get: fn _auth, _id -> {:error, api_error} end,
-           get_with_state: fn _auth, _id -> {:error, api_error} end
+           get_with_state: fn _auth, _id, _opts -> {:error, api_error} end
          ]}
 
       with_mocks [auth_mock(self()), user_mock(), vehicle_mock] do
@@ -1183,7 +1183,7 @@ defmodule TeslaMate.ApiTest do
          [
            list: fn _auth -> {:error, api_error_with_env} end,
            get: fn _auth, _id -> {:error, api_error} end,
-           get_with_state: fn _auth, _id -> {:error, api_error} end
+           get_with_state: fn _auth, _id, _opts -> {:error, api_error} end
          ]}
 
       with_mocks [auth_mock(self()), user_mock(), vehicle_mock] do
@@ -1209,7 +1209,7 @@ defmodule TeslaMate.ApiTest do
          [
            list: fn _auth -> {:error, api_error} end,
            get: fn _auth, _id -> {:error, api_error} end,
-           get_with_state: fn _auth, _id -> {:error, api_error} end
+           get_with_state: fn _auth, _id, _opts -> {:error, api_error} end
          ]}
 
       with_mocks [auth_mock(self()), user_mock(), vehicle_mock] do
@@ -1243,7 +1243,7 @@ defmodule TeslaMate.ApiTest do
          [
            list: fn _auth -> {:error, api_error} end,
            get: fn _auth, _id -> {:error, api_error} end,
-           get_with_state: fn _auth, _id -> {:error, api_error} end
+           get_with_state: fn _auth, _id, _opts -> {:error, api_error} end
          ]}
 
       with_mocks [auth_mock(self()), user_mock(), vehicle_mock] do

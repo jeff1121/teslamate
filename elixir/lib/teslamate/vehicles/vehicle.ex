@@ -32,6 +32,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
               # 期間收到抓取事件會轉為 :fetch_deferred，到期後再執行。
               retry_after: nil,
               api_backoff: nil,
+              location_denied?: false,
               import?: false,
               # Interval in ms between periodic position inserts while :online / :charging.
               # Set in init/1; overridable via the :store_position_interval start option (tests).
@@ -387,7 +388,10 @@ defmodule TeslaMate.Vehicles.Vehicle do
   end
 
   def handle_event({:call, from}, :suspend_logging, _online, %Data{car: car} = data) do
-    with {:ok, vehicle} <- fetch_strict(car.vin, data.deps),
+    {result, denied?} = fetch_strict(data)
+    data = %Data{data | location_denied?: denied?}
+
+    with {:ok, vehicle} <- result,
          :ok <- can_fall_asleep(vehicle, data) do
       Logger.info("Suspending logging [Triggered manually]", car_id: car.id)
 
@@ -419,7 +423,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
         {:keep_state, data, [{:reply, from, {:error, reason}} | actions]}
 
       {:error, reason} ->
-        {:keep_state_and_data, {:reply, from, {:error, reason}}}
+        {:keep_state, data, {:reply, from, {:error, reason}}}
     end
   end
 
@@ -428,12 +432,12 @@ defmodule TeslaMate.Vehicles.Vehicle do
   # 手動查詢可能在既有自動請求完成前進入退避，不能讓舊回應重新排短間隔。
   def handle_event(
         :info,
-        {ref, _result},
+        {ref, {_result, denied?}},
         _state,
         %Data{task: %Task{ref: ref}, retry_after: retry} = data
       )
-      when is_reference(ref) and not is_nil(retry) do
-    {:keep_state, %Data{data | task: nil}}
+      when is_reference(ref) and is_boolean(denied?) and not is_nil(retry) do
+    {:keep_state, %Data{data | task: nil, location_denied?: data.location_denied? or denied?}}
   end
 
   def handle_event(
@@ -454,9 +458,14 @@ defmodule TeslaMate.Vehicles.Vehicle do
   def handle_event(:info, {ref, :state_check_unchanged}, _state, %Data{}) when is_reference(ref),
     do: :keep_state_and_data
 
-  def handle_event(:info, {ref, fetch_result}, state, %Data{task: %Task{ref: ref}} = data)
-      when is_reference(ref) do
-    data = %Data{data | task: nil}
+  def handle_event(
+        :info,
+        {ref, {fetch_result, denied?}},
+        state,
+        %Data{task: %Task{ref: ref}} = data
+      )
+      when is_reference(ref) and is_boolean(denied?) do
+    data = %Data{data | task: nil, location_denied?: data.location_denied? or denied?}
 
     case fetch_result do
       {:ok, %Vehicle{state: "online"} = vehicle} ->
@@ -1887,7 +1896,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
     })
   end
 
-  defp fetch(%Data{car: car, deps: deps} = data, expected_state: expected_state) do
+  defp fetch(%Data{car: car} = data, expected_state: expected_state) do
     case car.settings do
       %CarSettings{use_streaming_api: true} ->
         allow_vehicle_data? =
@@ -1920,9 +1929,9 @@ defmodule TeslaMate.Vehicles.Vehicle do
           end
 
         if allow_vehicle_data? do
-          fetch_with_reachable_assumption(car.vin, deps)
+          fetch_with_reachable_assumption(data)
         else
-          call(deps.api, :get_vehicle, [car.vin])
+          fetch_vehicle_status(data)
         end
 
       _ ->
@@ -1939,41 +1948,77 @@ defmodule TeslaMate.Vehicles.Vehicle do
           end
 
         if reachable? do
-          fetch_with_reachable_assumption(car.vin, deps)
+          fetch_with_reachable_assumption(data)
         else
-          fetch_with_unreachable_assumption(car.vin, deps)
+          fetch_with_unreachable_assumption(data)
         end
     end
   end
 
-  defp fetch_with_reachable_assumption(vin, deps) do
-    with {:error, :vehicle_unavailable} <- call(deps.api, :get_vehicle_with_state, [vin]) do
-      call(deps.api, :get_vehicle, [vin])
+  defp fetch_with_reachable_assumption(%Data{} = data) do
+    case fetch_vehicle_data(data) do
+      {{:error, :vehicle_unavailable}, denied?} ->
+        fetch_vehicle_status(%Data{data | location_denied?: denied?})
+
+      result ->
+        result
     end
   end
 
-  defp fetch_with_unreachable_assumption(vin, deps) do
-    with {:ok, %Vehicle{state: "online"}} <- call(deps.api, :get_vehicle, [vin]) do
-      call(deps.api, :get_vehicle_with_state, [vin])
+  defp fetch_with_unreachable_assumption(%Data{} = data) do
+    case fetch_vehicle_status(data) do
+      {{:ok, %Vehicle{state: "online"}}, denied?} ->
+        fetch_vehicle_data(%Data{data | location_denied?: denied?})
+
+      result ->
+        result
     end
   end
 
-  defp fetch_strict(vin, deps) do
-    alias Vehicle, as: V
+  defp fetch_vehicle_status(%Data{car: car, deps: deps, location_denied?: denied?}) do
+    call(deps.api, :get_vehicle, [car.vin]) |> mark_location_access(denied?)
+  end
 
-    case call(deps.api, :get_vehicle_with_state, [vin]) do
-      {:ok, %V{drive_state: %Drive{}, charge_state: %Charge{}, climate_state: %Climate{}} = v} ->
-        {:ok, v}
+  defp fetch_vehicle_data(%Data{car: car, deps: deps, location_denied?: true}) do
+    {call(deps.api, :get_vehicle_with_state, [car.vin, [include_location: false]]), true}
+  end
 
-      {:ok, %V{}} ->
-        {:error, :gateway_error}
+  defp fetch_vehicle_data(%Data{car: car, deps: deps} = data) do
+    case call(deps.api, :get_vehicle_with_state, [car.vin]) do
+      {:error, :location_access_denied} ->
+        Logger.warning("車輛定位遭拒；改用不含定位的 Fleet API 請求", car_id: car.id)
+        fetch_vehicle_data(%Data{data | location_denied?: true})
 
-      {:error, :too_many_requests, retry_after} ->
-        {:error, {:too_many_requests, retry_after}}
-
-      {:error, reason} ->
-        {:error, reason}
+      result ->
+        mark_location_access(result, false)
     end
+  end
+
+  defp mark_location_access({:ok, %Vehicle{hide_private: true}} = result, _denied?),
+    do: {result, true}
+
+  defp mark_location_access(result, denied?), do: {result, denied?}
+
+  defp fetch_strict(%Data{} = data) do
+    {result, denied?} = fetch_vehicle_data(data)
+
+    strict =
+      case result do
+        {:ok,
+         %Vehicle{drive_state: %Drive{}, charge_state: %Charge{}, climate_state: %Climate{}} = v} ->
+          {:ok, v}
+
+        {:ok, %Vehicle{}} ->
+          {:error, :gateway_error}
+
+        {:error, :too_many_requests, retry_after} ->
+          {:error, {:too_many_requests, retry_after}}
+
+        {:error, reason} ->
+          {:error, reason}
+      end
+
+    {strict, denied?}
   end
 
   defp create_position(source, data, opts \\ [])

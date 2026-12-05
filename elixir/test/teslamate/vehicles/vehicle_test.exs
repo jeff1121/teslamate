@@ -19,6 +19,26 @@ defmodule TeslaMate.Vehicles.VehicleTest do
       assert_receive {ApiMock, {:get_vehicle_with_state, "1000"}}
     end
 
+    @tag :capture_log
+    test "單車定位遭拒後只用無定位請求，連重試失敗也保留降級", %{test: name} do
+      timestamp = DateTime.utc_now() |> DateTime.to_unix(:millisecond)
+      online = {:ok, online_event(timestamp)}
+
+      :ok =
+        start_vehicle(
+          name,
+          [online, {:error, :location_access_denied}, {:error, :timeout}, online],
+          observe_requests: true,
+          settings: %{use_streaming_api: false}
+        )
+
+      assert_receive {ApiMock, {:get_vehicle, "1000"}}
+      assert_receive {ApiMock, {:get_vehicle_with_state, "1000"}}
+      assert_receive {ApiMock, {:get_vehicle_with_state, "1000", [include_location: false]}}
+      assert_receive {ApiMock, {:get_vehicle_with_state, "1000", [include_location: false]}}
+      assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
+    end
+
     for reason <- [:payment_required, :forbidden, :partner_not_registered, :incorrect_region] do
       @tag :capture_log
       @tag failure: reason

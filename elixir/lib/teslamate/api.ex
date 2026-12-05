@@ -62,9 +62,16 @@ defmodule TeslaMate.Api do
     end
   end
 
-  def get_vehicle_with_state(name \\ @name, vin) do
+  def get_vehicle_with_state(name \\ @name, vin)
+
+  def get_vehicle_with_state(vin, opts) when is_list(opts),
+    do: get_vehicle_with_state(@name, vin, opts)
+
+  def get_vehicle_with_state(name, vin), do: get_vehicle_with_state(name, vin, [])
+
+  def get_vehicle_with_state(name, vin, opts) do
     with {:ok, auth} <- fetch_auth(name) do
-      TeslaApi.Vehicle.get_with_state(auth, vin)
+      TeslaApi.Vehicle.get_with_state(auth, vin, opts)
       |> handle_result(auth, name)
     end
   end

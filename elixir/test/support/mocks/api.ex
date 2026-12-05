@@ -28,6 +28,10 @@ defmodule ApiMock do
 
   def get_vehicle(name, id), do: GenServer.call(name, {:get_vehicle, id})
   def get_vehicle_with_state(name, id), do: GenServer.call(name, {:get_vehicle_with_state, id})
+
+  def get_vehicle_with_state(name, vin, opts),
+    do: GenServer.call(name, {:get_vehicle_with_state, {:with_options, vin, opts}})
+
   def stream(name, vid, receiver), do: GenServer.call(name, {:stream, vid, receiver})
 
   def sign_in(name, tokens), do: GenServer.call(name, {:sign_in, tokens})
@@ -62,8 +66,9 @@ defmodule ApiMock do
   def handle_call(
         {:get_vehicle_with_state, id},
         _from,
-        %State{pending_vehicle_data: {id, result}} = state
-      ) do
+        %State{pending_vehicle_data: {vin, result}} = state
+      )
+      when id == vin or (is_tuple(id) and elem(id, 0) == :with_options and elem(id, 1) == vin) do
     report_request(state, :get_vehicle_with_state, id)
     {:reply, result, advance_event(state)}
   end
@@ -493,6 +498,14 @@ defmodule ApiMock do
     do: snapshot?(event)
 
   defp snapshot?(_event), do: false
+
+  defp report_request(
+         %State{observe_requests: true, pid: pid},
+         action,
+         {:with_options, vin, opts}
+       ) do
+    send(pid, {__MODULE__, {action, vin, opts}})
+  end
 
   defp report_request(%State{observe_requests: true, pid: pid}, action, id) do
     send(pid, {__MODULE__, {action, id}})
