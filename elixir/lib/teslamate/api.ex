@@ -4,8 +4,10 @@ defmodule TeslaMate.Api do
   require Logger
 
   alias TeslaMate.Auth.Tokens
-  alias TeslaMate.{Vehicles, Convert}
+  alias TeslaMate.{Vehicles, Convert, FleetTelemetry}
+  alias TeslaMate.FleetTelemetry.Session
   alias TeslaApi.{Auth, User}
+  alias TeslaApi.Stream.Data, as: StreamData
 
   import Core.Dependency, only: [call: 3, call: 2]
 
@@ -76,11 +78,34 @@ defmodule TeslaMate.Api do
     end
   end
 
-  def stream(name \\ @name, vid, receiver) do
-    with {:ok, %Auth{} = auth} <- fetch_auth(name) do
-      TeslaApi.Stream.start_link(auth: auth, vehicle_id: vid, receiver: receiver)
+  @doc "為已登入的車輛接收 VIN 對應的遙測；不將權杖交給 MQTT 訂閱端。"
+  def stream(name \\ @name, vin, receiver) do
+    with {:ok, %Auth{}} <- fetch_auth(name) do
+      if FleetTelemetry.enabled?() do
+        Session.start_link(vin: vin, receiver: &deliver_telemetry(name, receiver, &1))
+      else
+        {:error, :telemetry_disabled}
+      end
+    end
+  rescue
+    # 監督樹尚未就緒或正在重啟時，讓車輛繼續走 REST。
+    ArgumentError -> {:error, :telemetry_unavailable}
+  end
+
+  defp deliver_telemetry(name, receiver, event) do
+    case fetch_auth(name) do
+      {:ok, %Auth{} = auth} -> receiver.(filter_telemetry_location(event, auth))
+      {:error, :not_signed_in} -> :ok
     end
   end
+
+  defp filter_telemetry_location(%StreamData{} = frame, %Auth{} = auth) do
+    if Auth.has_scope?(auth, "vehicle_location"),
+      do: frame,
+      else: %StreamData{frame | est_lat: nil, est_lng: nil, elevation: nil}
+  end
+
+  defp filter_telemetry_location(event, _auth), do: event
 
   ## Internals
 
