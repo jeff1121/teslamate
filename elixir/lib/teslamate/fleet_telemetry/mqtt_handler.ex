@@ -1,0 +1,51 @@
+defmodule TeslaMate.FleetTelemetry.MqttHandler do
+  @moduledoc """
+  Fleet Telemetry 訂閱連線的 `Tortoise311.Handler`。
+
+  只負責把已分割的 topic 對應到車輛 VIN，再交給 `TeslaMate.FleetTelemetry.Session`；
+  不為未登記的 VIN 開程序，也不記錄任何原始訊息。`handle_message/3` 在 MQTT 連線程序內
+  執行，所以這裡不解碼 JSON，解碼由各車的 `Session` 負責。
+
+  處理的 topic（`<base>` 為 `FLEET_TELEMETRY_TOPIC_BASE`）：
+
+    * `<base>/<VIN>/v/<Field>`：單一訊號的 JSON 值。
+    * `<base>/<VIN>/connectivity`：連線事件。
+
+  `<base>/<VIN>/errors/<Name>` 及其他不符的 topic 一律丟棄。
+  """
+
+  use Tortoise311.Handler
+
+  alias TeslaMate.FleetTelemetry.Session
+
+  # 單筆訊號只有數字、字串或座標物件；超過此大小的負載直接丟棄。
+  @max_payload_bytes 16_384
+
+  @impl true
+  def init(args) do
+    base =
+      args
+      |> Keyword.get(:topic_base, "telemetry")
+      |> String.split("/", trim: true)
+
+    {:ok, %{base: base}}
+  end
+
+  @impl true
+  def handle_message(topic, payload, %{base: base} = state)
+      when is_list(topic) and is_binary(payload) and byte_size(payload) <= @max_payload_bytes do
+    case drop_base(topic, base) do
+      [vin, "v", field] -> Session.deliver(vin, {:field, field, payload})
+      [vin, "connectivity"] -> Session.deliver(vin, {:connectivity, payload})
+      _other -> :dropped
+    end
+
+    {:ok, state}
+  end
+
+  def handle_message(_topic, _payload, state), do: {:ok, state}
+
+  defp drop_base([segment | topic], [segment | base]), do: drop_base(topic, base)
+  defp drop_base(topic, []), do: topic
+  defp drop_base(_topic, _base), do: :mismatch
+end
