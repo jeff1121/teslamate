@@ -21,7 +21,9 @@ defmodule TeslaMate.FleetTelemetry.Session do
     * `:inactive_after_ms`：最後一筆欄位更新後多久視為靜默，預設 150 秒。
     * `:clock`：回傳 `DateTime` 的 0 元函式，用來標記輸出幀的時間，預設 `DateTime.utc_now/0`。
 
-  Session 不記錄任何原始負載、VIN 或帳密。
+  Session 不記錄任何原始負載、VIN 或帳密：無法辨識的訊息直接忽略（不記錄內容），
+  崩潰報告與 `:sys.get_status/1` 經 `format_status/1` 遮蔽欄位值與原始訊息。
+  Registry 尚未啟動時，`start_link/1` 回傳固定的 `{:error, :telemetry_unavailable}`，不拋例外。
   """
 
   use GenServer
@@ -43,6 +45,7 @@ defmodule TeslaMate.FleetTelemetry.Session do
       :offline_debounce_ms,
       :inactive_after_ms,
       :connection_id,
+      :owner_ref,
       fields: %{},
       link: :unknown,
       flush_timer: nil,
@@ -51,17 +54,47 @@ defmodule TeslaMate.FleetTelemetry.Session do
     ]
   end
 
+  defmodule Name do
+    @moduledoc false
+    # 程序名稱：Registry 的鍵仍是 VIN，但崩潰報告與狀態檢視印出的程序名稱不含 VIN。
+    # 同時是 `{:via, Name, name}` 的 via 模組，全部委派給 `Registry`。
+    @enforce_keys [:registry, :vin]
+    defstruct [:registry, :vin]
+
+    def register_name(%__MODULE__{registry: registry, vin: vin}, pid),
+      do: Registry.register_name({registry, vin}, pid)
+
+    def unregister_name(%__MODULE__{registry: registry, vin: vin}),
+      do: Registry.unregister_name({registry, vin})
+
+    def whereis_name(%__MODULE__{registry: registry, vin: vin}),
+      do: Registry.whereis_name({registry, vin})
+
+    def send(%__MODULE__{registry: registry, vin: vin}, message),
+      do: Registry.send({registry, vin}, message)
+
+    defimpl Inspect do
+      def inspect(_name, _opts), do: "#Session.Name<redacted>"
+    end
+  end
+
   @doc "Session 專用 `Registry` 的 child spec，由監督樹先於 Session 啟動。"
   def registry_spec, do: {Registry, keys: :unique, name: @registry}
 
   @doc """
-  啟動 VIN 的 Session 並連結呼叫者；同一 VIN 已有 Session 時回傳 `{:error, {:already_started, pid}}`。
+  啟動 VIN 的 Session 並連結呼叫者；同一 VIN 已有 Session 時回傳 `{:error, {:already_started, pid}}`，
+  Registry 尚未啟動（遙測子系統不可用）時回傳 `{:error, :telemetry_unavailable}`。
   """
   def start_link(opts) do
     vin = Keyword.fetch!(opts, :vin)
     opts = Keyword.put(opts, :owner, self())
 
-    GenServer.start_link(__MODULE__, opts, name: {:via, Registry, {@registry, vin}})
+    name = {:via, Name, %Name{registry: @registry, vin: vin}}
+
+    GenServer.start_link(__MODULE__, opts, name: name)
+  rescue
+    # 只包住啟動本身：Registry 不存在時，名稱檢查在呼叫者內拋出 ArgumentError。
+    ArgumentError -> {:error, :telemetry_unavailable}
   end
 
   @doc "非同步結束 Session 並釋放 Registry 登記。"
@@ -97,10 +130,11 @@ defmodule TeslaMate.FleetTelemetry.Session do
 
   @impl true
   def init(opts) do
-    Process.monitor(Keyword.fetch!(opts, :owner))
+    owner_ref = Process.monitor(Keyword.fetch!(opts, :owner))
 
     {:ok,
      %State{
+       owner_ref: owner_ref,
        receiver: Keyword.fetch!(opts, :receiver),
        clock: Keyword.get(opts, :clock, &DateTime.utc_now/0),
        window_ms: Keyword.get(opts, :window_ms, @default_window_ms),
@@ -125,12 +159,15 @@ defmodule TeslaMate.FleetTelemetry.Session do
   def handle_cast({:connectivity, payload}, %State{} = state) do
     case Jason.decode(payload) do
       {:ok, %{"Status" => status} = event} ->
-        {:noreply, connectivity(status, connection_id(event), state)}
+        {:noreply, connectivity(normalize_status(status), connection_id(event), state)}
 
       _other ->
         {:noreply, state}
     end
   end
+
+  # 無法辨識的 cast：忽略，且不記錄內容。
+  def handle_cast(_unknown, %State{} = state), do: {:noreply, state}
 
   @impl true
   def handle_info({:timeout, ref, :flush}, %State{flush_timer: ref} = state) do
@@ -155,11 +192,39 @@ defmodule TeslaMate.FleetTelemetry.Session do
   end
 
   # 啟動者結束：Session 一併結束，Registry 隨之釋放。
-  def handle_info({:DOWN, _ref, :process, _owner, _reason}, %State{} = state),
+  def handle_info({:DOWN, ref, :process, _owner, _reason}, %State{owner_ref: ref} = state),
     do: {:stop, :normal, state}
 
   # 已取消或已被取代的計時器訊息。
   def handle_info({:timeout, _stale_ref, _name}, %State{} = state), do: {:noreply, state}
+
+  # 其他無法辨識的訊息（包含不相干的 :DOWN）：忽略，且不記錄內容。
+  def handle_info(_unknown, %State{} = state), do: {:noreply, state}
+
+  # 崩潰報告與 :sys.get_status/1 只能看到不含欄位值、VIN 與原始訊息的摘要。
+  @impl true
+  def format_status(status) do
+    Map.new(status, fn
+      {:state, %State{} = state} ->
+        {:state, %{link: state.link, fields: map_size(state.fields)}}
+
+      {:state, _other} ->
+        {:state, :redacted}
+
+      {:message, message} ->
+        {:message, redact_message(message)}
+
+      {:log, _events} ->
+        {:log, []}
+
+      other ->
+        other
+    end)
+  end
+
+  defp redact_message({:"$gen_cast", :disconnect} = message), do: message
+  defp redact_message({:timeout, _ref, name} = message) when is_atom(name), do: message
+  defp redact_message(_message), do: :redacted
 
   ## 連線事件
 
@@ -182,6 +247,10 @@ defmodule TeslaMate.FleetTelemetry.Session do
 
   defp connectivity(_unknown_status, _id, %State{} = state), do: state
 
+  # 官方 v0.10.2 送大寫，文件範例是小寫：兩者都接受（只比對字串，不建立 atom）。
+  defp normalize_status(status) when is_binary(status), do: String.upcase(status)
+  defp normalize_status(status), do: status
+
   defp connection_id(%{"ConnectionId" => id}) when is_binary(id), do: id
   defp connection_id(_event), do: nil
 
@@ -193,8 +262,15 @@ defmodule TeslaMate.FleetTelemetry.Session do
     # 收到資料表示車輛仍在回報，之後的 DISCONNECTED 必須能再次觸發離線。
     link = if state.link == :down, do: :unknown, else: state.link
 
-    %State{state | fields: Map.put(fields, key, value), link: link}
+    %State{state | fields: fields |> drop_stale(key, value) |> Map.put(key, value), link: link}
   end
+
+  # 行駛檔位（D／R／N）不可能充電：快取的充電功率隨即作廢，
+  # 否則換回 P 檔時，行駛前遺留的充電功率會被當成正在充電。
+  defp drop_stale(fields, :gear, gear) when gear in ["D", "R", "N"],
+    do: Map.drop(fields, [:ac_power, :dc_power])
+
+  defp drop_stale(fields, _key, _value), do: fields
 
   defp schedule_flush(%State{flush_timer: nil} = state),
     do: %State{state | flush_timer: start_timer(state.window_ms, :flush)}
