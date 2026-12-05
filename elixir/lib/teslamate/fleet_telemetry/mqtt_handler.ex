@@ -51,7 +51,8 @@ defmodule TeslaMate.FleetTelemetry.MqttHandler do
     {:ok, state}
   end
 
-  def connection(:down, %{track_connection?: true} = state) do
+  def connection(status, %{track_connection?: true} = state)
+      when status in [:down, :terminating, :terminated] do
     Registry.unregister(@registry, @broker_key)
     {:ok, state}
   end
