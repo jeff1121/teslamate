@@ -30,8 +30,10 @@ defmodule TeslaMate.FleetTelemetry.Signals do
     "P" => "P"
   }
 
-  # 有明確物理範圍的數值欄位；超出範圍視為異常值，丟棄該筆更新。
-  @bounds %{soc: {0, 100}, heading: {0, 360}}
+  # 除了有實際定義的範圍，亦以寬鬆的安全上限防止異常數值在功率換算或寫庫時溢位。
+  @max_signal 100_000
+  @max_odometer 1_000_000_000
+  @bounds %{soc: {0, 100}, heading: {0, 360}, odometer: {0, @max_odometer}}
 
   @doc """
   解碼單一欄位的 JSON 值。
@@ -136,7 +138,7 @@ defmodule TeslaMate.FleetTelemetry.Signals do
     end
   end
 
-  defp number(value) when is_number(value), do: {:ok, value * 1.0}
+  defp number(value) when is_number(value) and abs(value) <= @max_odometer, do: {:ok, value * 1.0}
 
   defp number(value) when is_binary(value) do
     case value |> String.trim() |> Float.parse() do
@@ -148,10 +150,8 @@ defmodule TeslaMate.FleetTelemetry.Signals do
   defp number(_value), do: :error
 
   defp within?(key, value) do
-    case Map.fetch(@bounds, key) do
-      {:ok, {min, max}} -> value >= min and value <= max
-      :error -> true
-    end
+    {min, max} = Map.get(@bounds, key, {-@max_signal, @max_signal})
+    value >= min and value <= max
   end
 
   defp heading(nil), do: nil

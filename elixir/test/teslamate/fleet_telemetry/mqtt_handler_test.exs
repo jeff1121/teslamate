@@ -206,6 +206,21 @@ defmodule TeslaMate.FleetTelemetry.MqttHandlerTest do
       assert_receive {:stream, %Data{power: -11}}
     end
 
+    test "不合理的電壓與電流不覆寫上一筆有效功率", %{handler: handler} do
+      start_session!()
+
+      field(handler, "PackVoltage", "400")
+      field(handler, "PackCurrent", "50")
+      assert_receive {:stream, %Data{power: 20}}
+
+      field(handler, "PackVoltage", "2000000")
+      field(handler, "PackCurrent", ~s("-2000000"))
+      refute_receive {:stream, _}, 80
+
+      field(handler, "VehicleSpeed", "30")
+      assert_receive {:stream, %Data{speed: 30, power: 20}}
+    end
+
     test "只有電壓或電流其一時沒有功率；null 清除後也沒有", %{handler: handler} do
       start_session!()
 
