@@ -1,7 +1,14 @@
 defmodule TeslaMate.Vehicles.Vehicle.UpdatingTest do
   use TeslaMate.VehicleCase, async: false
 
+  alias TeslaMate.Vehicles.Vehicle
   alias TeslaMate.Vehicles.Vehicle.Summary
+
+  # 「logs an update cycle」在安裝完成前會輪詢 3 次 `installing`，每次相隔
+  # `default_interval/0`（`Clock.Scaled` 下 1 秒 ＝ 1 毫秒）；其餘為固定的短間隔。
+  # 逾時 = 固定餘裕 200 毫秒 + 3 次輪詢，隨輪詢預設值調整，不全域放寬。
+  @installing_polls 3
+  defp finish_update_timeout, do: 200 + @installing_polls * Vehicle.default_interval()
 
   @tag :capture_log
   test "logs an update cycle", %{test: name} do
@@ -47,7 +54,9 @@ defmodule TeslaMate.Vehicles.Vehicle.UpdatingTest do
                      %Summary{state: :updating, since: s1, version: "2019.8.4"}}}
 
     assert DateTime.diff(s0, s1, :nanosecond) < 0
-    assert_receive {:finish_update, _update_id, "2019.8.5 3aaa23d", date: ^end_date}, 200
+
+    assert_receive {:finish_update, _update_id, "2019.8.5 3aaa23d", date: ^end_date},
+                   finish_update_timeout()
 
     d1 = DateTime.from_unix!(now_ts + 6, :millisecond)
     assert_receive {:start_state, ^car_id, :online, date: ^d1}

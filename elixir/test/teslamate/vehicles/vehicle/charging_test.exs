@@ -29,7 +29,9 @@ defmodule TeslaMate.Vehicles.Vehicle.ChargingTest do
       fn -> Process.sleep(10_000) end
     ]
 
-    :ok = start_vehicle(name, events)
+    # 串流連線中時閒置門檻固定為 3 分鐘（不受 suspend_after_idle_min 影響）；
+    # 以放慢閒置時間的時鐘維持「充電後約 6 次輪詢內仍上線」的比例。
+    :ok = start_vehicle(name, events, deps_clock: TeslaMate.VehicleCase.FleetPollingClock)
 
     start_date = DateTime.from_unix!(now_ts, :millisecond)
     assert_receive {:start_state, car, :online, date: ^start_date}, 400
@@ -130,7 +132,9 @@ defmodule TeslaMate.Vehicles.Vehicle.ChargingTest do
       fn -> Process.sleep(10_000) end
     ]
 
-    :ok = start_vehicle(name, events)
+    # 串流連線中時閒置門檻固定為 3 分鐘（不受 suspend_after_idle_min 影響）；
+    # 以放慢閒置時間的時鐘維持「充電後約 6 次輪詢內仍上線」的比例。
+    :ok = start_vehicle(name, events, deps_clock: TeslaMate.VehicleCase.FleetPollingClock)
 
     start_date = DateTime.from_unix!(now_ts, :millisecond)
     assert_receive {:start_state, car, :online, date: ^start_date}
@@ -310,18 +314,18 @@ defmodule TeslaMate.Vehicles.Vehicle.ChargingTest do
            charging_state: "Charging",
            charge_energy_added: 0.1
          },
-         drive_state: %{timestamp: now_ts + 1, latitude: 99.9, longitude: 99.9}
+         drive_state: %{timestamp: now_ts + 1, latitude: 89.9, longitude: 99.9}
        )}
     ]
 
     assert capture_log(@log_opts, fn ->
              :ok = start_vehicle(name, events)
 
-             assert_receive {:find_address, %{latitude: 99.9, longitude: 99.9},
+             assert_receive {:find_address, %{latitude: 89.9, longitude: 99.9},
                              checked_out?: false},
                             400
 
-             assert_receive {:start_charging_process, _car, %{latitude: 99.9, longitude: 99.9},
+             assert_receive {:start_charging_process, _car, %{latitude: 89.9, longitude: 99.9},
                              [address_id: nil]}
 
              assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :charging}}}

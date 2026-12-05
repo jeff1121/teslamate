@@ -233,13 +233,13 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
       now_ts = DateTime.utc_now() |> DateTime.to_unix(:millisecond)
 
       events =
-        drive_events(now_ts, %{latitude: 99.9, longitude: 99.9}, %{latitude: 0.2, longitude: 0.2})
+        drive_events(now_ts, %{latitude: 89.9, longitude: 99.9}, %{latitude: 0.2, longitude: 0.2})
 
       assert capture_log(@log_opts, fn ->
                :ok = start_vehicle(name, events, settings: %{use_streaming_api: false})
 
                assert_receive {:close_drive, %Drive{}}, 400
-               assert_receive {:find_address, %{latitude: 99.9}, checked_out?: false}
+               assert_receive {:find_address, %{latitude: 89.9}, checked_out?: false}
                assert_receive {:find_address, %{latitude: 0.2}, checked_out?: false}
                assert_receive {:update_drive, %Drive{}, %{end_address_id: 1} = attrs}
                refute Map.has_key?(attrs, :start_address_id)
@@ -249,14 +249,14 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
     @tag :capture_log
     test "does not write addresses if no lookup succeeds", %{test: name} do
       now_ts = DateTime.utc_now() |> DateTime.to_unix(:millisecond)
-      position = %{latitude: 99.9, longitude: 99.9}
+      position = %{latitude: 89.9, longitude: 99.9}
       events = drive_events(now_ts, position, position)
 
       :ok = start_vehicle(name, events, settings: %{use_streaming_api: false})
 
       assert_receive {:close_drive, %Drive{}}, 400
-      assert_receive {:find_address, %{latitude: 99.9}, checked_out?: false}
-      assert_receive {:find_address, %{latitude: 99.9}, checked_out?: false}
+      assert_receive {:find_address, %{latitude: 89.9}, checked_out?: false}
+      assert_receive {:find_address, %{latitude: 89.9}, checked_out?: false}
 
       # The vehicle starts the next state only once it is done with the drive
       parked = DateTime.from_unix!(now_ts + 2, :millisecond)

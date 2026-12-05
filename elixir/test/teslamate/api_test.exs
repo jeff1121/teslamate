@@ -62,7 +62,7 @@ defmodule TeslaMate.ApiTest do
          send(pid, {TeslaApi.Vehicle, {:get, auth, id}})
          {:ok, %TeslaApi.Vehicle{id: id}}
        end,
-       get_with_state: fn auth, id ->
+       get_with_state: fn auth, id, _opts ->
          send(pid, {TeslaApi.Vehicle, {:get_with_state, auth, id}})
          {:ok, %TeslaApi.Vehicle{id: id}}
        end
@@ -974,6 +974,74 @@ defmodule TeslaMate.ApiTest do
       end
     end
 
+    test "重載車輛清單不另查在線車輛資料", %{test: name} do
+      vin = "5YJ3E1EA7KF000001"
+      online = %{"id" => 32, "vehicle_id" => 45, "vin" => vin, "state" => "online"}
+
+      response = fn %Tesla.Env{url: url} ->
+        case URI.parse(url).path do
+          "/api/1/vehicles" -> {200, %{"response" => [online]}}
+          _other -> {200, %{"response" => online}}
+        end
+      end
+
+      with_mocks [fleet_adapter(self(), vehicles: response)] do
+        :ok = start_api(name, tokens: @valid_tokens)
+        assert_receive {:request, %Tesla.Env{method: :post}}
+        assert_receive {AuthMock, {:save, %TeslaApi.Auth{}}}
+
+        assert {:ok, [%TeslaApi.Vehicle{vin: ^vin}]} = Api.list_vehicles(name)
+        assert_receive {:request, %Tesla.Env{method: :get, url: url}}
+        assert URI.parse(url).path == "/api/1/vehicles"
+
+        receive do
+          {:request, %Tesla.Env{method: :get}} -> flunk("重載清單不應另送車輛資料請求")
+        after
+          0 -> :ok
+        end
+      end
+    end
+
+    test "啟動時僅以 VIN 預載在線車輛一次", %{test: name} do
+      online_vin = "5YJ3E1EA7KF000001"
+      asleep_vin = "5YJ3E1EA7KF000002"
+      online = %{"id" => 32, "vehicle_id" => 45, "vin" => online_vin, "state" => "online"}
+      asleep = %{"id" => 33, "vehicle_id" => 46, "vin" => asleep_vin, "state" => "asleep"}
+      list_path = "/api/1/vehicles"
+      data_path = "#{list_path}/#{online_vin}/vehicle_data"
+
+      response = fn %Tesla.Env{url: url} ->
+        case URI.parse(url).path do
+          ^list_path -> {200, %{"response" => [online, asleep]}}
+          ^data_path -> {200, %{"response" => %{"charge_state" => %{"battery_level" => 42}}}}
+          _other -> {404, %{"error" => "not_found"}}
+        end
+      end
+
+      with_mocks [fleet_adapter(self(), vehicles: response)] do
+        :ok = start_api(name, tokens: @valid_tokens)
+        assert_receive {:request, %Tesla.Env{method: :post}}
+        assert_receive {AuthMock, {:save, %TeslaApi.Auth{}}}
+
+        assert {:ok,
+                [
+                  %TeslaApi.Vehicle{vin: ^online_vin, charge_state: %{battery_level: 42}},
+                  %TeslaApi.Vehicle{vin: ^asleep_vin, charge_state: nil}
+                ]} = Api.list_vehicles_for_startup(name)
+
+        for expected <- [list_path, data_path] do
+          assert_receive {:request, %Tesla.Env{method: :get, url: url}}
+          assert URI.parse(url).path == expected
+        end
+
+        receive do
+          {:request, %Tesla.Env{method: :get}} -> flunk("不得預載休眠車輛或重複預載")
+        after
+          0 -> :ok
+        end
+      end
+    end
+
     @tag :capture_log
     test "signs out if the API repeatedly returns a 401 response", %{test: name} do
       parent_pid = self()
@@ -988,7 +1056,7 @@ defmodule TeslaMate.ApiTest do
            get: fn _, _ ->
              {:error, %TeslaApi.Error{reason: :unauthorized, env: %Tesla.Env{}}}
            end,
-           get_with_state: fn _, _ ->
+           get_with_state: fn _, _, _ ->
              {:error, %TeslaApi.Error{reason: :unauthorized, env: %Tesla.Env{}}}
            end
          ]}
@@ -1060,7 +1128,7 @@ defmodule TeslaMate.ApiTest do
            get: fn _, _ ->
              {:error, %TeslaApi.Error{reason: :unauthorized, env: %Tesla.Env{}}}
            end,
-           get_with_state: fn _, _ ->
+           get_with_state: fn _, _, _ ->
              {:error, %TeslaApi.Error{reason: :unauthorized, env: %Tesla.Env{}}}
            end
          ]}
@@ -1087,7 +1155,7 @@ defmodule TeslaMate.ApiTest do
         {TeslaApi.Vehicle, [],
          [
            get: fn _auth, _id -> {:error, api_error} end,
-           get_with_state: fn _auth, _id -> {:error, api_error} end
+           get_with_state: fn _auth, _id, _opts -> {:error, api_error} end
          ]}
 
       with_mocks [auth_mock(self()), user_mock(), vehicle_mock] do
@@ -1115,7 +1183,7 @@ defmodule TeslaMate.ApiTest do
          [
            list: fn _auth -> {:error, api_error_with_env} end,
            get: fn _auth, _id -> {:error, api_error} end,
-           get_with_state: fn _auth, _id -> {:error, api_error} end
+           get_with_state: fn _auth, _id, _opts -> {:error, api_error} end
          ]}
 
       with_mocks [auth_mock(self()), user_mock(), vehicle_mock] do
@@ -1141,7 +1209,7 @@ defmodule TeslaMate.ApiTest do
          [
            list: fn _auth -> {:error, api_error} end,
            get: fn _auth, _id -> {:error, api_error} end,
-           get_with_state: fn _auth, _id -> {:error, api_error} end
+           get_with_state: fn _auth, _id, _opts -> {:error, api_error} end
          ]}
 
       with_mocks [auth_mock(self()), user_mock(), vehicle_mock] do
@@ -1175,7 +1243,7 @@ defmodule TeslaMate.ApiTest do
          [
            list: fn _auth -> {:error, api_error} end,
            get: fn _auth, _id -> {:error, api_error} end,
-           get_with_state: fn _auth, _id -> {:error, api_error} end
+           get_with_state: fn _auth, _id, _opts -> {:error, api_error} end
          ]}
 
       with_mocks [auth_mock(self()), user_mock(), vehicle_mock] do

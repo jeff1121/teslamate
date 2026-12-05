@@ -13,6 +13,7 @@ defmodule ApiMock do
       :stub,
       :stub_ref,
       :held_sign_in,
+      observe_requests: false,
       sign_in: :ok,
       calls: [],
       interactions: []
@@ -27,6 +28,10 @@ defmodule ApiMock do
 
   def get_vehicle(name, id), do: GenServer.call(name, {:get_vehicle, id})
   def get_vehicle_with_state(name, id), do: GenServer.call(name, {:get_vehicle_with_state, id})
+
+  def get_vehicle_with_state(name, vin, opts),
+    do: GenServer.call(name, {:get_vehicle_with_state, {:with_options, vin, opts}})
+
   def stream(name, vid, receiver), do: GenServer.call(name, {:stream, vid, receiver})
 
   def sign_in(name, tokens), do: GenServer.call(name, {:sign_in, tokens})
@@ -50,6 +55,7 @@ defmodule ApiMock do
       pid: Keyword.fetch!(opts, :pid),
       events: Keyword.get(opts, :events, []),
       vehicle: Keyword.get(opts, :vehicle),
+      observe_requests: Keyword.get(opts, :observe_requests, false),
       sign_in: Keyword.get(opts, :sign_in, :ok)
     }
 
@@ -60,8 +66,10 @@ defmodule ApiMock do
   def handle_call(
         {:get_vehicle_with_state, id},
         _from,
-        %State{pending_vehicle_data: {id, result}} = state
-      ) do
+        %State{pending_vehicle_data: {vin, result}} = state
+      )
+      when id == vin or (is_tuple(id) and elem(id, 0) == :with_options and elem(id, 1) == vin) do
+    report_request(state, :get_vehicle_with_state, id)
     {:reply, result, advance_event(state)}
   end
 
@@ -134,6 +142,7 @@ defmodule ApiMock do
 
   def handle_call({action, id}, _from, %State{events: [event | _events]} = state)
       when action in [:get_vehicle, :get_vehicle_with_state] do
+    report_request(state, action, id)
     result = exec(event, action)
     %State{} = state = state |> sync_stream() |> mark_served(event)
 
@@ -489,6 +498,20 @@ defmodule ApiMock do
     do: snapshot?(event)
 
   defp snapshot?(_event), do: false
+
+  defp report_request(
+         %State{observe_requests: true, pid: pid},
+         action,
+         {:with_options, vin, opts}
+       ) do
+    send(pid, {__MODULE__, {action, vin, opts}})
+  end
+
+  defp report_request(%State{observe_requests: true, pid: pid}, action, id) do
+    send(pid, {__MODULE__, {action, id}})
+  end
+
+  defp report_request(_state, _action, _id), do: :ok
 
   defp advance_event(%State{events: [_event]} = state),
     do: %State{state | pending_vehicle_data: nil}

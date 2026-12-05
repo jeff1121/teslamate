@@ -724,10 +724,18 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
       now = DateTime.utc_now()
       now_ts = DateTime.to_unix(now, :millisecond)
 
+      # 輪詢需帶有效座標，車輛才會寫入位置（沒有座標的輪詢不會產生 insert_position）。
       events = [
-        {:ok, online_event(now_ts, drive_state: %{timestamp: now_ts})},
-        {:ok, online_event(now_ts + 1, drive_state: %{timestamp: now_ts + 1})},
-        {:ok, online_event(now_ts + 2, drive_state: %{timestamp: now_ts + 2})},
+        {:ok,
+         online_event(now_ts, drive_state: %{timestamp: now_ts, latitude: 0.0, longitude: 0.0})},
+        {:ok,
+         online_event(now_ts + 1,
+           drive_state: %{timestamp: now_ts + 1, latitude: 0.0, longitude: 0.0}
+         )},
+        {:ok,
+         online_event(now_ts + 2,
+           drive_state: %{timestamp: now_ts + 2, latitude: 0.0, longitude: 0.0}
+         )},
         fn -> Process.sleep(10_000) end
       ]
 
@@ -745,14 +753,14 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
       assert capture_log(@log_opts, fn ->
                stream(name, %{shift_state: "D", time: DateTime.add(now, -1, :millisecond)})
 
-               # The drive fields are older than the poll's; its charge state is
-               # dated 0, so the frame's battery level is the newest.
+               # 串流幀的駕駛資料比輪詢舊，但輪詢的充電狀態時間是 0，
+               # 所以電量採用較新的串流幀；位置仍保留輪詢的 0.0，不被舊幀的 42.1 覆蓋。
                assert_receive {:pubsub,
                                {:broadcast, _, _,
                                 %Summary{
                                   state: :suspended,
                                   shift_state: nil,
-                                  latitude: nil,
+                                  latitude: +0.0,
                                   battery_level: 60
                                 }}}
 
@@ -830,10 +838,18 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
     now = DateTime.utc_now()
     now_ts = DateTime.to_unix(now, :millisecond)
 
+    # 輪詢需帶有效座標，車輛才會寫入位置（沒有座標的輪詢不會產生 insert_position）。
     events = [
-      {:ok, online_event(now_ts, drive_state: %{timestamp: now_ts})},
-      {:ok, online_event(now_ts + 1, drive_state: %{timestamp: now_ts + 1})},
-      {:ok, online_event(now_ts + 2, drive_state: %{timestamp: now_ts + 2})},
+      {:ok,
+       online_event(now_ts, drive_state: %{timestamp: now_ts, latitude: 0.0, longitude: 0.0})},
+      {:ok,
+       online_event(now_ts + 1,
+         drive_state: %{timestamp: now_ts + 1, latitude: 0.0, longitude: 0.0}
+       )},
+      {:ok,
+       online_event(now_ts + 2,
+         drive_state: %{timestamp: now_ts + 2, latitude: 0.0, longitude: 0.0}
+       )},
       held({:ok, charging_event(now_ts + 3, "Charging", 0.0)}),
       fn -> Process.sleep(10_000) end
     ]

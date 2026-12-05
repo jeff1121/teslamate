@@ -268,7 +268,7 @@ defmodule TeslaMate.Vehicles do
   end
 
   defp list_vehicles! do
-    case TeslaMate.Api.list_vehicles() do
+    case TeslaMate.Api.list_vehicles_for_startup() do
       {:error, :not_signed_in} ->
         fallback_vehicles()
 
