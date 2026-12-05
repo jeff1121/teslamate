@@ -11,7 +11,8 @@ defmodule TeslaMate.FleetTelemetry.MqttHandler do
     * `<base>/<VIN>/v/<Field>`：單一訊號的 JSON 值。
     * `<base>/<VIN>/connectivity`：連線事件。
 
-  `<base>/<VIN>/errors/<Name>` 及其他不符的 topic 一律丟棄。
+  保留 `<base>/<VIN>/errors/<Name>` 訂閱，但不需要其中的內容來記錄車況，
+  因此不轉送或記錄其負載。其他不符的 topic 亦一律丟棄。
   """
 
   use Tortoise311.Handler

@@ -32,8 +32,8 @@ defmodule TeslaMate.FleetTelemetry.Signals do
 
   # 除了有實際定義的範圍，亦以寬鬆的安全上限防止異常數值在功率換算或寫庫時溢位。
   @max_signal 100_000
-  @max_odometer 1_000_000_000
-  @bounds %{soc: {0, 100}, heading: {0, 360}, odometer: {0, @max_odometer}}
+  @max_numeric_value 1_000_000_000
+  @bounds %{soc: {0, 100}, heading: {0, 360}, odometer: {0, @max_numeric_value}}
 
   @doc """
   解碼單一欄位的 JSON 值。
@@ -138,7 +138,8 @@ defmodule TeslaMate.FleetTelemetry.Signals do
     end
   end
 
-  defp number(value) when is_number(value) and abs(value) <= @max_odometer, do: {:ok, value * 1.0}
+  defp number(value) when is_number(value) and abs(value) <= @max_numeric_value,
+    do: {:ok, value * 1.0}
 
   defp number(value) when is_binary(value) do
     case value |> String.trim() |> Float.parse() do

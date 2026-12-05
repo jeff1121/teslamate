@@ -6,6 +6,7 @@ defmodule TeslaMate.FleetTelemetry do
   alias TeslaApi.Config
   alias TeslaMate.FleetTelemetry.{Connection, MqttHandler, Session}
 
+  @doc "回傳是否已在組態中啟用遙測訂閱。"
   def enabled?, do: Config.telemetry().enabled
 
   @doc "訂閱端已連上 broker；不代表任一車輛已送出訊號。"

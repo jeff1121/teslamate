@@ -40,7 +40,7 @@ defmodule TeslaMate.FleetTelemetry.Connection do
     retry({client, client_id, nil})
   end
 
-  def handle_info({:EXIT, _pid, _reason}, state), do: {:noreply, state}
+  def handle_info(_message, state), do: {:noreply, state}
 
   @impl true
   def terminate(_reason, {_, _, pid}) when is_pid(pid) do

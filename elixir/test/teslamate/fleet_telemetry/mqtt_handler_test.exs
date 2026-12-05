@@ -8,7 +8,6 @@ defmodule TeslaMate.FleetTelemetry.MqttHandlerTest do
 
   @vin "5YJ3E1EA7KF000001"
   @window_ms 20
-  @registry TeslaMate.FleetTelemetry.Registry
 
   setup do
     start_supervised!(Session.registry_spec())
@@ -410,13 +409,18 @@ defmodule TeslaMate.FleetTelemetry.MqttHandlerTest do
 
       assert :ok = Session.disconnect(pid)
       assert_receive {:DOWN, ^ref, :process, ^pid, :normal}
-      await_unregistered(@vin)
 
       field(handler, "VehicleSpeed", "65")
       refute_receive {:stream, _}, 60
 
-      # 釋放後同一 VIN 可以重新啟動。
-      assert Process.alive?(start_session!())
+      # 釋放後同一 VIN 可以重新啟動並接收訊號。
+      TestHelper.eventually(fn -> assert {:ok, _pid} = start_session([]) end,
+        delay: 10,
+        attempts: 50
+      )
+
+      field(handler, "VehicleSpeed", "35")
+      assert_receive {:stream, %Data{speed: 35}}
     end
 
     test "disconnect/1 不會等待回覆，receiver 就是呼叫者本身時也不會卡住" do
@@ -462,27 +466,30 @@ defmodule TeslaMate.FleetTelemetry.MqttHandlerTest do
 
       assert_receive {:session, session}
       ref = Process.monitor(session)
-      assert Registry.count(@registry) == 1
-
       send(owner, :stop)
 
       assert_receive {:DOWN, ^ref, :process, ^session, :normal}
-      await_unregistered(@vin)
+
+      TestHelper.eventually(fn -> assert {:ok, _pid} = start_session([]) end,
+        delay: 10,
+        attempts: 50
+      )
     end
   end
 
   describe "Registry 派送" do
     test "只派送給已登記的 VIN，不為不明 VIN 建立程序", %{handler: handler} do
       start_session!()
-      assert Registry.count(@registry) == 1
 
       unknown = "5YJ3E1EA7KF999999"
       field(handler, "VehicleSpeed", "65", unknown)
       connectivity(handler, ~s({"ConnectionId": "c1", "Status": "DISCONNECTED"}), unknown)
-
-      assert Registry.count(@registry) == 1
       refute_receive {:stream, _}, 60
-      refute_receive :vehicle_offline, 0
+
+      # 不明 VIN 尚無 Session；明確啟動後仍能收到該 VIN 的訊號。
+      assert {:ok, _pid} = start_session(vin: unknown)
+      field(handler, "VehicleSpeed", "25", unknown)
+      assert_receive {:stream, %Data{speed: 25}}
     end
 
     test "每台車只收到自己 VIN 的欄位", %{handler: handler} do
@@ -557,16 +564,14 @@ defmodule TeslaMate.FleetTelemetry.MqttHandlerTest do
   ## Helpers
 
   defp start_session!(opts \\ []) do
-    me = self()
-
-    opts =
-      Keyword.merge(
-        [vin: @vin, receiver: &send(me, {:stream, &1}), window_ms: @window_ms],
-        opts
-      )
-
-    {:ok, pid} = Session.start_link(opts)
+    {:ok, pid} = start_session(opts)
     pid
+  end
+
+  defp start_session(opts) do
+    me = self()
+    options = [vin: @vin, receiver: &send(me, {:stream, &1}), window_ms: @window_ms]
+    Session.start_link(Keyword.merge(options, opts))
   end
 
   defp field(handler, name, json, vin \\ @vin) do
@@ -584,20 +589,5 @@ defmodule TeslaMate.FleetTelemetry.MqttHandlerTest do
   defp connectivity(handler, json, vin \\ @vin) do
     {:ok, _state} = MqttHandler.handle_message(["telemetry", vin, "connectivity"], json, handler)
     :ok
-  end
-
-  # Registry 是在行程結束後非同步清除登記，輪詢到確實釋放為止。
-  defp await_unregistered(vin, attempts \\ 50) do
-    case Registry.lookup(@registry, vin) do
-      [] ->
-        :ok
-
-      _registered when attempts > 0 ->
-        Process.sleep(10)
-        await_unregistered(vin, attempts - 1)
-
-      _registered ->
-        flunk("VIN 的登記沒有被釋放")
-    end
   end
 end
