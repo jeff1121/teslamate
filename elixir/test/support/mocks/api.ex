@@ -310,6 +310,21 @@ defmodule ApiMock do
 
   defp push_stream({:frame, nil, _time}, %State{}), do: :ok
 
+  # 模擬 Session 自身結束，不透過車輛的 disconnect 通知，也不偽造 DOWN。
+  defp push_stream(:session_stopped, %State{stub: stub}) when is_pid(stub) do
+    ref = Process.monitor(stub)
+    Process.exit(stub, :shutdown)
+
+    receive do
+      {:DOWN, ^ref, :process, ^stub, :shutdown} -> :ok
+      {:DOWN, ^ref, :process, ^stub, _reason} -> raise "串流替身已提前結束"
+    after
+      5_000 -> raise "串流替身未在五秒內結束"
+    end
+  end
+
+  defp push_stream(:session_stopped, %State{}), do: raise("沒有可結束的串流替身")
+
   defp push_stream(control, %State{receiver: receiver}) when is_atom(control),
     do: receiver.(control)
 

@@ -60,10 +60,9 @@ defmodule TeslaMate.Characterization do
   `stream` 是重播夾具的 CSV 欄位字串。載入時轉成 `%TeslaApi.Stream.Data{}`，
   只有有效觀測會送到車輛的 receiver。被丟棄的觀測仍依 `time` 推進重播時鐘。
   正式 MQTT 的訊息解碼與聚合另從 `MqttHandler.handle_message/3` 驗證，
-  不使用此夾具格式。`stream_control` 則直接傳入串流控制事件：
-  `"inactive"`、`"vehicle_offline"`、`"too_many_disconnects"` 或 `"tokens_expired"`。
-  要求重連的控制事件會在車輛處理時同步中斷並重新連線，兩筆互動都歸到
-  推送前的上一個已回應索引。
+  不使用此夾具格式。`stream_control` 可直接傳入 `"inactive"` 或
+  `"vehicle_offline"`。`"session_stopped"` 則結束連線替身，讓車輛收到
+  真正的 `DOWN`；車輛可在後續 REST 輪詢成功後重建 Session，不偽造中斷互動。
 
   下一次抓取抵達時，`ApiMock` 先扣住呼叫，將觀測或控制送給車輛註冊的
   receiver，並用 `:sys.get_state/1` 同步，才回應該筆 API 事件。這讓事件
@@ -366,10 +365,8 @@ defmodule TeslaMate.Characterization do
       connected (`ApiMock.deliver_stream/2`), an unsupported control
       (`stream_control!/1`), a scenario ending in a stream or call event
       (`build_events/1`).
-    * No wall-clock wait at the stream seam: a reconnecting control is
-      answered from the proxy loop and its `DOWN` comes from the exiting
-      connection stub, never from the handler's one-second timeout
-      (`ApiMock.await_proxy/6`, `ApiMock.connect_stream/3`).
+    * 連線異常結束由替身實際退出並發出 `DOWN`；不以固定睡眠模擬重連。
+      代理迴圈仍可回應車輛在運作期間發出的串流請求。
     * Interactions cast before a serve are recorded before it: the stub is
       synced at every serve boundary and at a call's completion, so a
       disconnect carries the serve it followed (`ApiMock.sync_stream/1`).
@@ -1186,16 +1183,18 @@ defmodule TeslaMate.Characterization do
     end
   end
 
-  # The reconnecting controls (too_many_disconnects, tokens_expired) call
-  # back into the API synchronously; the stream seam answers that.
-  @stream_controls ~w(inactive vehicle_offline too_many_disconnects tokens_expired)
+  @stream_controls %{
+    "inactive" => :inactive,
+    "vehicle_offline" => :vehicle_offline,
+    "session_stopped" => :session_stopped
+  }
 
-  defp stream_control!(control) when control in @stream_controls,
-    do: String.to_existing_atom(control)
+  defp stream_control!(control) when is_map_key(@stream_controls, control),
+    do: Map.fetch!(@stream_controls, control)
 
   defp stream_control!(other) do
-    raise ArgumentError,
-          "unsupported stream_control #{inspect(other)} — allowed: #{inspect(@stream_controls)}"
+    allowed = @stream_controls |> Map.keys() |> Enum.sort() |> Enum.join(", ")
+    raise ArgumentError, "不支援 stream_control #{inspect(other)}，可用值：#{allowed}"
   end
 
   # Serve indices are assigned to API events only: stream deliveries never

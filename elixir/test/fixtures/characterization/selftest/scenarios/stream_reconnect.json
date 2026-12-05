@@ -7,7 +7,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Harness self-test \u2014 machinery evidence, not a behaviour contract. Exercises the stream seam for the reconnecting controls: too_many_disconnects and tokens_expired make the vehicle disconnect the stream, wait for its DOWN and connect a new one inside the handler; the delivery's proxy loop answers the synchronous connect, the connection stub reports the disconnect and exits so the DOWN arrives at once, and both interactions carry the serve before the delivery \u2014 disconnect and connect after serve 1, then after serve 2. The online terminal stays online.",
+  "description": "\u91cd\u64ad\u5de5\u5177\u81ea\u6211\u6e2c\u8a66\uff1a\u5169\u6b21\u7d50\u675f\u65e2\u6709\u7684\u9059\u6e2c Session \u66ff\u8eab\uff0c\u8eca\u8f1b\u5404\u6536\u5230\u771f\u6b63\u7684 DOWN\uff0c\u4e26\u5728\u63a5\u5230\u6b63\u5e38 REST \u56de\u61c9\u5f8c\u91cd\u65b0\u5efa\u7acb Session\u3002\u61c9\u8a18\u9304\u4e09\u6b21\u9023\u7dda\uff0c\u4e0d\u628a\u66ff\u8eab\u5148\u884c\u7d50\u675f\u7576\u4f5c\u8eca\u8f1b\u4e3b\u52d5\u4e2d\u65b7\uff0c\u4e14\u7d50\u675f\u6642\u4ecd\u5728\u7dda\u3002",
   "events": [
     {
       "snapshot": true,
@@ -60,7 +60,7 @@
       }
     },
     {
-      "stream_control": "too_many_disconnects"
+      "stream_control": "session_stopped"
     },
     {
       "vehicle": {
@@ -112,7 +112,7 @@
       }
     },
     {
-      "stream_control": "tokens_expired"
+      "stream_control": "session_stopped"
     },
     {
       "vehicle": {
