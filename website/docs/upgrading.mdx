@@ -29,7 +29,9 @@ values={[
 ]}>
 <TabItem value="docker">
 
-Within the directory where the YML file is located, pull the new images:
+切換到本專案 Fleet 版本前，先依 [Fleet API 遷移說明](configuration/api.md)備份資料與加密金鑰、設定 Client ID 和區域，並取得相同應用程式核發的使用者權杖。不要沿用舊代理或未經驗證的遙測映像。
+
+使用根目錄的 Compose 時，TeslaMate 與 Grafana 從儲存庫建置；請依 `QuickStart.md` 先確認部署提交與成品掃描，再從該提交建置。以下拉取指令只適用於自訂 Compose 的 `image:` 部署；先換成已驗證的對應映像，再於 Compose 檔所在位置執行：
 
 ```bash
 docker compose pull

@@ -181,6 +181,8 @@ DATABASE_HOST=${teslamate_db_host-"localhost"}; export DATABASE_HOST
 DATABASE_USER=${teslamate_db_user-"teslamate"}; export DATABASE_USER
 DATABASE_PASS=${teslamate_db_pass}; export DATABASE_PASS
 ENCRYPTION_KEY=${teslamate_encryption_key}; export ENCRYPTION_KEY
+TESLA_FLEET_CLIENT_ID=${teslamate_fleet_client_id:-}; export TESLA_FLEET_CLIENT_ID
+TESLA_FLEET_REGION=${teslamate_fleet_region:-na}; export TESLA_FLEET_REGION
 DISABLE_MQTT=${teslamate_mqtt_enable-"FALSE"}; export DISABLE_MQTT
 MQTT_HOST=${teslamate_mqtt_host-"localhost"}; export MQTT_HOST
 # Uncomment if you need these
@@ -213,6 +215,13 @@ echo teslamate_db_pass="<super secret>" >> /etc/rc.conf
 echo teslamate_encryption_key="<super secret encryption key>" >> /etc/rc.conf
 echo teslamate_disable_mqtt="true" >> /etc/rc.conf
 echo teslamate_timezone="<TZ Database>" >> /etc/rc.conf #i.e. Europe/Berlin, America/Los_Angeles
+```
+
+要用本專案的 Fleet 版本記錄車輛，先完成 [Fleet 應用程式與區域設定](../../configuration/api.md#tesla-fleet-api)，再編輯 `/etc/rc.conf`，填下列設定。Client ID 必須取自同一個應用程式，區域 `na` 請依帳號調整。Client Secret 只供取權杖工具使用，使用者權杖則只貼到 TeslaMate 登入頁。
+
+```sh
+teslamate_fleet_client_id=""
+teslamate_fleet_region="na"
 ```
 
 ### Start service

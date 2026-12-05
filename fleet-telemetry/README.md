@@ -1,5 +1,7 @@
 # 自架 Fleet Telemetry
 
+> **目前不要啟用正式遙測。** 本專案釘選的官方 `v0.10.2` 映像在 amd64 與 arm64 都有高嚴重度 OpenSSL [CVE-2026-84782](https://security-tracker.debian.org/tracker/CVE-2026-84782)。待官方推出修補映像、核對摘要並重掃兩種架構後，才可進行啟動與實車操作。現階段只做靜態檢查並維持純 Fleet REST，不以未驗證映像代替。
+
 未啟用 `telemetry` profile 時，Docker Compose 仍只有 TeslaMate、Grafana、PostgreSQL 與 Mosquitto，不需要本目錄的任何本機檔案。啟用遙測時，**必須同時套用 `compose.mqtt-acl.yml`**，它會啟用 Mosquitto 認證並掛上遙測伺服器的正式設定。只開 profile 雖能通過靜態檢查，但官方映像會因找不到組態而停止，不會把車輛資料送到預設的無認證 Mosquitto。
 
 所有操作都從儲存庫根目錄執行。實際組態、帳密、憑證與私鑰請放在 `fleet-telemetry/local/` 或受保護的秘密管理位置。該目錄不納入 Git，整個遙測目錄也不送進 TeslaMate 映像建置情境。只有公鑰對外發布；不要把任何私鑰、權杖或帳密貼進日誌、工單或文件。
@@ -40,13 +42,18 @@ mosquitto_passwd fleet-telemetry/local/mosquitto/passwords teslamate-publisher
 
 收緊本機設定及私鑰的權限，僅讓必要的容器使用者讀取。官方 Fleet Telemetry 映像以 UID `65532` 執行，官方 Mosquitto 映像的帳號 UID/GID 為 `1883`；請依主機及容器的 UID 映射調整檔案擁有者和目錄存取權限，不要為了使掛載可讀而開放秘密給所有使用者。Mosquitto 不發布 `1883` 到主機，內網 MQTT 帳密與資料未經 TLS 加密，請限制可加入 `teslamate` 網路的服務。
 
-## 3. 啟用 Compose 並驗證 mTLS
+## 3. 靜態檢查與修補後的 mTLS 驗證
 
-ACL 覆寫檔不會自行啟用 TeslaMate 訂閱，須明確設定 `FLEET_TELEMETRY_ENABLED=true`。重新部署或更新容器時也要帶入同一設定；可把開關放在本機部署環境檔，避免更新時關閉訂閱。驗證組態請保留 `--quiet`，不要輸出展開後的密碼。
+ACL 覆寫檔不會自行啟用 TeslaMate 訂閱，須明確設定 `FLEET_TELEMETRY_ENABLED=true`。驗證組態請保留 `--quiet`，不要輸出展開後的密碼。
 
 ```sh
 FLEET_TELEMETRY_ENABLED=true docker compose -f docker-compose.yml \
   -f fleet-telemetry/compose.mqtt-acl.yml --profile telemetry config --quiet
+```
+
+**目前只執行上方靜態檢查。** 等官方修補映像、核對摘要且雙架構重新掃描通過後，才可執行下方啟動指令及後續操作。之後重新部署或更新容器時，也要帶入同一訂閱設定。
+
+```sh
 FLEET_TELEMETRY_ENABLED=true docker compose -f docker-compose.yml \
   -f fleet-telemetry/compose.mqtt-acl.yml --profile telemetry up -d
 ```

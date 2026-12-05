@@ -30,10 +30,12 @@ Create the following files:
 ```yml title="docker-compose.yml"
 services:
   teslamate:
-    image: teslamate/teslamate:latest
+    image: "${TESLAMATE_IMAGE:?請指定已驗證的 TeslaMate 映像}"
     restart: always
     environment:
       - ENCRYPTION_KEY=${TM_ENCRYPTION_KEY}
+      - TESLA_FLEET_CLIENT_ID=${TESLA_FLEET_CLIENT_ID:-}
+      - TESLA_FLEET_REGION=${TESLA_FLEET_REGION:-na}
       - DATABASE_USER=${TM_DB_USER}
       - DATABASE_PASS=${TM_DB_PASS}
       - DATABASE_NAME=${TM_DB_NAME}
@@ -60,7 +62,7 @@ services:
       - teslamate-db:/var/lib/postgresql
 
   grafana:
-    image: teslamate/grafana:latest
+    image: "${GRAFANA_IMAGE:?請指定已驗證的 Grafana 映像}"
     restart: always
     environment:
       - DATABASE_USER=${TM_DB_USER}
@@ -97,9 +99,14 @@ volumes:
 
 ### .env
 
-This file should reside in the same folder as the docker-compose.yml file.
+將本機 `.env` 放在 Compose 檔旁。請使用已為部署提交建置並通過成品掃描的 TeslaMate 與 Grafana 映像，不要用上游 `latest` 代替。記錄車輛前需完成 [Fleet 應用程式、Partner 註冊與帳單設定](../configuration/api.md#tesla-fleet-api)，並填入相符的 Client ID 和區域。只匯入舊資料時可不填 Client ID。不要提交這份檔案，也不要放入取權杖工具的 Client Secret 或使用者權杖。
 
 ```plaintext title=".env"
+TESLAMATE_IMAGE=
+GRAFANA_IMAGE=
+TESLA_FLEET_CLIENT_ID=
+TESLA_FLEET_REGION=na
+
 TM_ENCRYPTION_KEY= #your secure key to encrypt your Tesla API tokens
 TM_DB_USER=teslamate
 TM_DB_PASS= #your secure password!
@@ -196,8 +203,8 @@ teslamate:$2y$10$f7PB3UF3PNzqMIXZmf1dIefOkrv/15Xt6Xw3pzc6mkS/B5qoWBdAG
 
 ## Usage
 
-Start the stack with `docker compose up` run in the same directory, where the docker-compose.yml resides.
+在 Compose 檔所在目錄以 `docker compose config --quiet` 檢查，再以 `docker compose up -d` 啟動純 Fleet REST 部署。本範例只為一般網頁終止 HTTPS，不是車輛遙測的 TCP／TLS Passthrough；目前請維持遙測停用。
 
-1. Open the web interface [teslamate.example.com](https://teslamate.example.com)
-2. Sign in with your Tesla account
-3. The Grafana dashboards are available at [grafana.example.com](https://grafana.example.com).
+1. 開啟 [teslamate.example.com](https://teslamate.example.com) 並通過反向代理的 HTTP Basic Auth。
+2. [取得同一應用程式核發的 Fleet 權杖](../installation/tokens.md)，在 TeslaMate 登入頁貼入 Access Token 和 Refresh Token，不要把 Tesla 帳號密碼填給反向代理。
+3. Grafana 儀表板位於 [grafana.example.com](https://grafana.example.com)。

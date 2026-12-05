@@ -5,8 +5,8 @@ sidebar_label: Unraid (no support)
 
 This document provides the necessary steps for installation of TeslaMate on Unraid. You can either:
 
-- use [Docker Compose for Unraid](https://docs.ibracorp.io/docker-compose/docker-compose-for-unraid) and follow the [Docker Compose installation guide](installation/docker.md) to set up TeslaMate, which is the recommended method and is supported,
-- or install the containers individually using the Unraid Community Apps store, without any support.
+- 建議使用 [Unraid 的 Docker Compose](https://docs.ibracorp.io/docker-compose/docker-compose-for-unraid)，再依[受支援的 Docker 安裝指南](../docker.md)部署，
+- 或透過 Unraid Community Apps 個別安裝容器；不提供技術支援，也不保證商店映像包含本專案的 Fleet 遷移。
 
 ## Requirements
 
@@ -44,7 +44,8 @@ Unlike the Compose installation which sets up the following containers in one go
 5. Set the database `teslamate` to match the previous config
 6. Set the MQTT host to the IP address of your Unraid server
 7. Create an MQTT user and password (required since the default setup is secure)
-8. Click apply and optionally set the container to autostart
+8. 若使用本專案的 Fleet 版本記錄車輛，請先完成 [Fleet 應用程式與區域設定](../../configuration/api.md#tesla-fleet-api)，並將 `TESLA_FLEET_CLIENT_ID` 和 `TESLA_FLEET_REGION` 傳給 TeslaMate 容器。不要傳入 Client Secret 或使用者權杖。
+9. 套用設定；需要開機自動啟動時再開啟該選項。
 
 ### TeslaMate-Grafana
 

@@ -90,11 +90,9 @@ LINK: [github.com/denverquane/MMM-Teslamate](https://github.com/denverquane/MMM-
 
 For those who do not wish to install their own instance, MyTeslaMate provides a managed instance of TeslaMate ready to use in one minute, with a security overlay (Authelia), 30-day backups, and the possibility of importing a backup to migrate easily.
 
-For all TeslaMate users, MyTeslaMate also provides for free a [Fleet API](https://app.myteslamate.com/fleet) endpoint and a streaming server based on Tesla Telemetry events.
-
 LINK: [MyTeslaMate Website](https://www.myteslamate.com)
 
-LINK: [Follow this guide](/docs/configuration/api#myteslamate-fleet-api) to use official Tesla APIs on your TeslaMate.
+此處僅列出託管服務；本版本的自架部署使用[自己註冊的官方 Fleet 應用程式](configuration/api.md)。
 
 ## [Tesla-GeoGDO](https://github.com/brchri/tesla-geogdo) (previously [Tesla-YouQ](https://github.com/brchri/tesla-youq))
 
