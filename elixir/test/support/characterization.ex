@@ -39,7 +39,7 @@ defmodule TeslaMate.Characterization do
           {"snapshot": true, "vehicle": {...}},
           {"error": "vehicle_unavailable"},
           {"error": {"too_many_requests": 900}},
-          {"stream": "<data:update wire CSV value>"},
+          {"stream": "<重播用 CSV 欄位字串>"},
           {"stream_control": "inactive"},
           {"call": "suspend_logging"},
           {"call": "resume_logging"},
@@ -57,43 +57,25 @@ defmodule TeslaMate.Characterization do
   mirroring how one observed API response covers both endpoints; the pair
   counts as one serve toward the causal barrier.
 
-  A `stream` event is a `data:update` frame in its wire form — the
-  comma-separated value string — delivered through the production frame
-  handler (`TeslaApi.Stream.handle_frame/2`), tagged with the id the vehicle
-  connected the stream with: it decodes and validates the frame and passes
-  only a valid one to the receiver, as in production. The frame's `time`
-  column, decoded at load time, still advances the replay's clock, also for
-  a frame the handler drops. `stream_control` injects a stream status
-  event: `"inactive"`, `"vehicle_offline"`, `"too_many_disconnects"` or
-  `"tokens_expired"`. The reconnecting controls make the vehicle
-  disconnect and reconnect the stream inside their handler; the stream seam
-  answers that synchronous reconnect, and both interactions carry the serve
-  before the delivery.
+  `stream` 是重播夾具的 CSV 欄位字串。載入時轉成 `%TeslaApi.Stream.Data{}`，
+  只有有效觀測會送到車輛的 receiver。被丟棄的觀測仍依 `time` 推進重播時鐘。
+  正式 MQTT 的訊息解碼與聚合另從 `MqttHandler.handle_message/3` 驗證，
+  不使用此夾具格式。`stream_control` 則直接傳入串流控制事件：
+  `"inactive"`、`"vehicle_offline"`、`"too_many_disconnects"` 或 `"tokens_expired"`。
+  要求重連的控制事件會在車輛處理時同步中斷並重新連線，兩筆互動都歸到
+  推送前的上一個已回應索引。
 
-  Stream events are delivered at the serve boundary: when the next API fetch
-  arrives, `ApiMock` pushes the pending events — a frame through the frame
-  handler, a control directly — to the receiver the vehicle registered when
-  connecting the stream, syncs on the vehicle (`:sys.get_state/1` — the
-  fetch task is parked inside the mock call while the vehicle is free), and
-  only then serves the API event. The interleaving of the events list is
-  deterministic, without a wall-clock wait. The delivery runs through a
-  proxy task and the proxy loop shared with the call seam
-  (`ApiMock.await_proxy/6`): a handler that calls back into the API
-  (the reconnecting controls connect a new stream) is answered from the loop
-  instead of deadlocking against the sync; a fetch call arriving during a
-  stream delivery is a concurrent poll, not part of the delivery, and waits
-  for the parked caller. In a replay the stream is a connection stub per
-  connect (as in production one WebSockex process per connection): it
-  records the vehicle's disconnect cast synchronously and exits, so a
-  monitor gets a real `DOWN` at once — the reconnect handler's one-second
-  wait never runs. The stub is synced at every serve boundary and at a
-  call's completion (`ApiMock.sync_stream/1`): a disconnect the vehicle cast
-  before its fetch call is in the stub's mailbox before the sync marker,
-  because `send` enqueues at once on one node, so it is recorded —
-  attributed to the serve before — before the serve counts. A scenario
-  cannot end in a stream or call event: the terminal must be an API event,
-  because the causal barrier repeats it — and not in an error event either,
-  whose unavailable counter keeps running under repeats. An `error` is a
+  下一次抓取抵達時，`ApiMock` 先扣住呼叫，將觀測或控制送給車輛註冊的
+  receiver，並用 `:sys.get_state/1` 同步，才回應該筆 API 事件。這讓事件
+  順序可重現，不靠固定延遲。如果車輛處理過程中又呼叫 API，由共用代理迴圈
+  `ApiMock.await_proxy/6` 回應；同時抵達的自動輪詢則等先前被扣住的呼叫完成。
+
+  重播時每次連線都有專用替身。替身收到車輛的中斷通知，記錄互動後結束，
+  讓車輛收到真正的 `DOWN`。`ApiMock.sync_stream/1` 在 API 回應前與呼叫完成
+  時同步替身，確保中斷互動歸到通知前已回應的索引。重播情境必須以 API 回應
+  結尾，不能以串流、呼叫或錯誤事件結尾，因為結束檢查會重複取用最後的回應。
+
+  An `error` is a
   reason string (`vehicle_unavailable`, `unknown`, `timeout`, …) or
   `{"too_many_requests": <seconds>}`, the rate-limit response `TeslaMate.Api`
   returns as a 3-tuple with the retry-after seconds — served like any error,
@@ -262,14 +244,11 @@ defmodule TeslaMate.Characterization do
 
   ## Interactions
 
-  What the vehicle does to its neighbours without leaving a row or a topic
-  is pinned in the golden's `interactions` section: the stream it connects
-  (`Api.stream/3`) and disconnects (`Stream.disconnect/1`), and the kill it
-  asks of the vehicles supervisor. `ApiMock` records them — its connection
-  stub receives the disconnect cast and reports it, and the vehicles
-  stand-in reports the kill to it — each tagged with `after_serve`, the
-  collector's index of the API event served last (a snapshot's probe and
-  strict serve share one index):
+  Golden 的 `interactions` 記錄不會直接產生資料列或主題訊息的互動：
+  車輛透過 `Api.stream/3` 連線、透過 `Session.disconnect/1` 中斷串流，
+  或要求終止車輛監督程序。`ApiMock` 由連線替身或監督替身收集這些互動，
+  並附上最後一筆已回應 API 事件的 `after_serve`，同一筆快照的探測與詳細資料
+  共用索引：
 
       "interactions": [
         {"after_serve": 1, "stream": "connect"},
@@ -463,7 +442,7 @@ defmodule TeslaMate.Characterization do
 
   alias TeslaMate.Mqtt.PubSub.VehicleSubscriber
   alias TeslaMate.Vehicles.Vehicle
-  alias TeslaMate.Characterization.{Clock, JsonNumber}
+  alias TeslaMate.Characterization.{Clock, JsonNumber, StreamFrame}
   alias TeslaMate.{Locations, Log, Repo}
 
   require Ecto.Query
@@ -1009,12 +988,10 @@ defmodule TeslaMate.Characterization do
           {:error, String.to_existing_atom(reason)}
 
         %{"stream" => value} when is_binary(value) ->
-          %TeslaApi.Stream.Data{time: %DateTime{} = time} = TeslaApi.Stream.decode_frame!(value)
-          {:stream_delivery, {:frame, value, time}}
+          {:stream_delivery, StreamFrame.decode!(value)}
 
         %{"stream" => other} ->
-          raise ArgumentError,
-                ~s("stream" takes the data:update wire CSV value string, got #{inspect(other)})
+          raise ArgumentError, ~s("stream" 必須是 CSV 欄位字串，實際收到 #{inspect(other)})
 
         %{"stream_control" => control} ->
           {:stream_delivery, stream_control!(control)}
@@ -1968,7 +1945,7 @@ defmodule TeslaMate.Characterization do
             {serve, [{position, "clock", ms, nil} | acc]}
 
           %{"stream" => value} when is_binary(value) ->
-            %TeslaApi.Stream.Data{time: %DateTime{} = time} = TeslaApi.Stream.decode_frame!(value)
+            {:frame, _data, time} = StreamFrame.decode!(value)
             {serve, [{position, "stream", DateTime.to_unix(time, :millisecond), nil} | acc]}
 
           _ ->
