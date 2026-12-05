@@ -74,6 +74,23 @@ defmodule TeslaMate.FleetTelemetry.MqttHandlerTest do
       assert_receive {:stream, %Data{soc: 80, speed: nil}}
     end
 
+    test "過大的車速、續航與充電功率不覆寫已確認讀數", %{handler: handler} do
+      start_session!()
+
+      field(handler, "VehicleSpeed", "30")
+      field(handler, "RatedRange", "215")
+      field(handler, "ACChargingPower", "5")
+      assert_receive {:stream, %Data{speed: 30, range: 215, power: -5}}
+
+      field(handler, "VehicleSpeed", "700")
+      field(handler, "RatedRange", ~s("7000"))
+      field(handler, "ACChargingPower", "40000")
+      refute_receive {:stream, _}, 80
+
+      field(handler, "Soc", "80")
+      assert_receive {:stream, %Data{speed: 30, range: 215, power: -5, soc: 80}}
+    end
+
     test "無法解析、超出範圍的值與不支援的欄位不產生輸出也不覆寫快取", %{handler: handler} do
       session = start_session!()
 

@@ -30,10 +30,24 @@ defmodule TeslaMate.FleetTelemetry.Signals do
     "P" => "P"
   }
 
-  # 除了有實際定義的範圍，亦以寬鬆的安全上限防止異常數值在功率換算或寫庫時溢位。
-  @max_signal 100_000
+  # 數值上限留足車況餘裕，但不可超出儲存範圍：車速換算後與功率須落在 smallint，
+  # 續航換成公里後須落在 numeric(6,2)。電壓與電流相乘後至多 30,000 kW。
   @max_numeric_value 1_000_000_000
-  @bounds %{soc: {0, 100}, heading: {0, 360}, odometer: {0, @max_numeric_value}}
+  @range_bounds {0, 6_000}
+  @charging_power_bounds {0, 30_000}
+  @bounds %{
+    speed: {0, 500},
+    soc: {0, 100},
+    heading: {0, 360},
+    odometer: {0, @max_numeric_value},
+    rated_range: @range_bounds,
+    ideal_range: @range_bounds,
+    est_range: @range_bounds,
+    pack_voltage: {0, 5_000},
+    pack_current: {-6_000, 6_000},
+    ac_power: @charging_power_bounds,
+    dc_power: @charging_power_bounds
+  }
 
   @doc """
   解碼單一欄位的 JSON 值。
@@ -151,7 +165,7 @@ defmodule TeslaMate.FleetTelemetry.Signals do
   defp number(_value), do: :error
 
   defp within?(key, value) do
-    {min, max} = Map.get(@bounds, key, {-@max_signal, @max_signal})
+    {min, max} = Map.fetch!(@bounds, key)
     value >= min and value <= max
   end
 
