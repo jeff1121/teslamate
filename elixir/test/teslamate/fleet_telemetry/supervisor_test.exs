@@ -137,6 +137,11 @@ defmodule TeslaMate.FleetTelemetry.SupervisorTest do
       assert :ok =
                Api.sign_in(:telemetry_api, %Tokens{access: access, refresh: "synthetic-refresh"})
 
+      stop_supervised!(FleetTelemetry)
+      assert {:error, :telemetry_unavailable} = Api.stream(:telemetry_api, vin, receiver)
+      publish(vin, "VehicleSpeed", "17")
+      start_supervised!({FleetTelemetry, connection: ConnectionStub})
+
       assert {:ok, pid} = Api.stream(:telemetry_api, vin, receiver)
       assert {:error, {:already_started, ^pid}} = Api.stream(:telemetry_api, vin, receiver)
 

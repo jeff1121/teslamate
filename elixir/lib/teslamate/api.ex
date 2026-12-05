@@ -87,9 +87,6 @@ defmodule TeslaMate.Api do
         {:error, :telemetry_disabled}
       end
     end
-  rescue
-    # 監督樹尚未就緒或正在重啟時，讓車輛繼續走 REST。
-    ArgumentError -> {:error, :telemetry_unavailable}
   end
 
   defp deliver_telemetry(name, receiver, event) do
