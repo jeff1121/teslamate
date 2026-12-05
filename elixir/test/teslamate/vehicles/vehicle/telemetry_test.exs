@@ -3,10 +3,24 @@ defmodule TeslaMate.Vehicles.Vehicle.TelemetryTest do
 
   import ExUnit.CaptureLog
 
+  alias TeslaApi.Stream.Data, as: Observation
   alias TeslaMate.Log.{Car, Drive}
   alias TeslaMate.Settings.CarSettings
   alias TeslaMate.Vehicles.Vehicle
-  alias TeslaMate.Vehicles.Vehicle.Summary
+  alias TeslaMate.Vehicles.Vehicle.{Clock, Summary}
+
+  defmodule ProbeClock do
+    @behaviour Clock
+    @impl true
+    defdelegate utc_now(), to: Clock.Scaled
+    @impl true
+    defdelegate diff_seconds(a, b), to: Clock.Scaled
+
+    # 加速初次休眠輪詢，但讓探測自然逾時晚於這個案例的斷言。
+    @impl true
+    def fetch_timeout(n, :seconds) when n in [0, 300], do: 0
+    def fetch_timeout(_n, _unit), do: 5_000
+  end
 
   # A VIN that differs from the Tesla vehicle id of the car.
   @vin "5YJ3E1EA7KF000003"
@@ -132,6 +146,30 @@ defmodule TeslaMate.Vehicles.Vehicle.TelemetryTest do
   end
 
   describe "global telemetry on" do
+    @tag :capture_log
+    test "只有車速、未含功率的遙測也能確認車輛醒來", %{test: name} do
+      now = ts()
+
+      events = [
+        {:ok, %TeslaApi.Vehicle{state: "asleep"}},
+        {:ok, %TeslaApi.Vehicle{state: "online"}},
+        {:ok, online_event(now)}
+      ]
+
+      :ok =
+        start_vehicle(name, events,
+          car: car(vin: @vin),
+          telemetry: [connected: true],
+          deps_clock: ProbeClock
+        )
+
+      assert_receive {:start_state, car, :asleep, date: _}
+      assert_receive {ApiMock, {:stream, @vin, receiver}}
+
+      receiver.(%Observation{time: DateTime.from_unix!(now, :millisecond), speed: 5})
+      assert_receive {:start_state, ^car, :online, date: _}
+    end
+
     @tag :capture_log
     test "connects the Session by VIN, not by the Tesla vehicle id", %{test: name} do
       now = ts()

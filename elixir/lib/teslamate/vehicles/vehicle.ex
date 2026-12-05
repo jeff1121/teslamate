@@ -49,17 +49,8 @@ defmodule TeslaMate.Vehicles.Vehicle do
               # returning poll; at the process start no state changes and the open
               # row's start is kept. Separating the two roles of :start is phase 2.
               initial_fetch?: true,
-              # pre_online_check tracks whether an apparent online event is a real wakeup or a brief
-              # subsystem check. Some vehicles (especially MCU2-upgraded cars) wake briefly (~2-3 min)
-              # each hour for subsystem checks and report online, but requesting vehicle_data causes a
-              # full wakeup (~15 min). The distinguishing signal is the streaming API: power=nil means
-              # a subsystem check (fake online), a numeric power value means a genuine wakeup (real online).
-              #
-              # Values:
-              #   :idle             – no pre-online check in progress (default)
-              #   :probing          – stream connected, waiting for first power reading
-              #   :confirmed_fake   – stream reported power=nil, treating as fake online
-              #   :confirmed_real   – stream reported numeric power, treating as real online
+              # 一般狀態回應顯示在線時，可短暫等待遙測以避免不必要的詳細查詢。
+              # :probing 等第一筆可用觀測；:confirmed_real 允許 REST 補齊或逾時回退。
               pre_online_check: :idle,
               # DB records for active vehicle states (previously embedded in state tuples)
               current_drive: nil,
@@ -548,8 +539,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
                 s when is_atom(s) -> s
               end
 
-            # We stay in internal offline state, even though fetch result says online (its only non-vehicle_data)
-            # We connect to stream to check if power is a number and thereby a real online
+            # 只有一般在線狀態時，短暫等候第一筆可用遙測，再以 REST 補齊。
             case {stream_wanted?(data), state, data} do
               {true, state, %Data{stream_pid: nil}} when state in [:asleep, :offline] ->
                 Logger.info("Vehicle online, connect stream to check for real online",
@@ -572,8 +562,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
               when state in [:asleep, :offline] and is_pid(pid) ->
                 case data do
                   %Data{pre_online_check: :probing} ->
-                    # Under normal circumstances stream always give data within @asleep_interval (30s)
-                    # otherwise detect it here and allow vehicle_data in next fetch
+                    # 探測限時內沒有可用觀測，改從 REST 讀取詳細資料。
                     Logger.info("Stream connected, but nothing received, allow real online",
                       car_id: data.car.id
                     )
@@ -757,60 +746,11 @@ defmodule TeslaMate.Vehicles.Vehicle do
         %Data{} = data
       )
       when state in [:asleep, :offline] do
-    case stream_data do
-      %Stream.Data{power: nil} ->
-        Logger.debug(inspect(stream_data), car_id: data.car.id)
-
-        # Stay on stream and keep waiting to see if a real online appears.
-        # Transition to :confirmed_fake so the fetch fallback (if stream stalls) won't
-        # re-trigger a confirmed_real promotion.
-        case data do
-          %Data{pre_online_check: :probing} ->
-            Logger.info("Subsystem check detected: power is nil, treating as fake online",
-              car_id: data.car.id
-            )
-
-            {:keep_state, %Data{data | pre_online_check: :confirmed_fake}}
-
-          %Data{pre_online_check: :idle} ->
-            Logger.warning(
-              "Subsystem check detected: power is nil, but pre_online_check is :idle, shouldn't be possible, treating as fake online",
-              car_id: data.car.id
-            )
-
-            {:keep_state, %Data{data | pre_online_check: :confirmed_fake}}
-
-          %Data{} ->
-            :keep_state_and_data
-        end
-
-      %Stream.Data{power: power} when is_number(power) ->
-        Logger.debug(inspect(stream_data), car_id: data.car.id)
-
-        case data do
-          %Data{pre_online_check: check} when check in [:probing, :confirmed_fake] ->
-            Logger.info("Real online detected: power is a number", car_id: data.car.id)
-
-            {:keep_state, %Data{data | pre_online_check: :confirmed_real},
-             schedule_fetch(0, data)}
-
-          %Data{pre_online_check: :idle} ->
-            Logger.warning(
-              "Real online detected: power is a number, but pre_online_check is :idle, shouldn't be possible, treating as real online",
-              car_id: data.car.id
-            )
-
-            {:keep_state, %Data{data | pre_online_check: :confirmed_real},
-             schedule_fetch(0, data)}
-
-          %Data{} ->
-            # pre_online_check already :confirmed_real — don't fetch again to avoid 'Fetch already in progress'
-            :keep_state_and_data
-        end
-
-      %Stream.Data{} ->
-        Logger.debug(inspect(stream_data), car_id: data.car.id)
-        :keep_state_and_data
+    # Fleet Telemetry 分欄送達：第一筆有效車況不一定已有功率。
+    if data.pre_online_check != :confirmed_real and usable_observation?(stream_data) do
+      {:keep_state, %Data{data | pre_online_check: :confirmed_real}, schedule_fetch(0, data)}
+    else
+      :keep_state_and_data
     end
   end
 
@@ -1907,8 +1847,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
       true ->
         allow_vehicle_data? =
           case expected_state do
-            # will not go to real state :online unless a stream is received
-            # with power not nil in state :offline/:asleep or if use_streaming api is turned off
+            # 車輛已在線時直接以 REST 補齊遙測未提供的欄位。
             :online ->
               true
 
@@ -2042,6 +1981,14 @@ defmodule TeslaMate.Vehicles.Vehicle do
     do: valid_coordinates?(lat, lng)
 
   defp valid_location?(_source), do: false
+
+  defp usable_observation?(%Stream.Data{} = frame) do
+    valid_location?(frame) or
+      frame
+      |> Map.from_struct()
+      |> Map.drop([:time, :est_lat, :est_lng])
+      |> Enum.any?(fn {_field, value} -> not is_nil(value) end)
+  end
 
   defp valid_coordinates?(latitude, longitude) do
     lat = to_float(latitude)
