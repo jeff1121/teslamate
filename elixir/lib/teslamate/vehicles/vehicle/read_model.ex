@@ -108,16 +108,20 @@ defmodule TeslaMate.Vehicles.Vehicle.ReadModel do
   def observe_frame(%__MODULE__{} = model, %Stream.Data{} = frame) do
     time = DateTime.to_unix(frame.time, :millisecond)
 
-    fields = [
-      latitude: frame.est_lat,
-      longitude: frame.est_lng,
-      heading: frame.est_heading,
-      power: frame.power,
-      speed: frame.speed,
-      shift_state: frame.shift_state,
-      battery_level: frame.soc,
-      elevation: frame.elevation
-    ]
+    fields =
+      for {field, source} <- [
+            latitude: :est_lat,
+            longitude: :est_lng,
+            heading: :est_heading,
+            power: :power,
+            speed: :speed,
+            shift_state: :shift_state,
+            battery_level: :soc,
+            elevation: :elevation
+          ],
+          Stream.Data.observed?(frame, source) do
+        {field, Map.fetch!(frame, source)}
+      end
 
     model
     |> observe_all(fields, time)

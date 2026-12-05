@@ -1961,6 +1961,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
         heading: nil,
         est_heading: nil
     }
+    |> Stream.Data.drop_observed([:est_lat, :est_lng, :elevation, :heading, :est_heading])
   end
 
   defp restrict_stream_location(%Stream.Data{} = frame, %Data{}), do: frame
@@ -1974,7 +1975,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
     valid_location?(frame) or
       frame
       |> Map.from_struct()
-      |> Map.drop([:time, :est_lat, :est_lng])
+      |> Map.drop([:time, :observed, :est_lat, :est_lng])
       |> Enum.any?(fn {_field, value} -> not is_nil(value) end)
   end
 
@@ -2422,22 +2423,27 @@ defmodule TeslaMate.Vehicles.Vehicle do
       | drive_state: %{
           vehicle.drive_state
           | timestamp: timestamp,
-            latitude: stream_data.est_lat,
-            longitude: stream_data.est_lng,
-            speed: stream_data.speed,
-            power: stream_data.power,
-            heading: stream_data.est_heading,
-            shift_state: stream_data.shift_state
+            latitude: observed_field(stream_data, :est_lat, vehicle.drive_state.latitude),
+            longitude: observed_field(stream_data, :est_lng, vehicle.drive_state.longitude),
+            speed: observed_field(stream_data, :speed, vehicle.drive_state.speed),
+            power: observed_field(stream_data, :power, vehicle.drive_state.power),
+            heading: observed_field(stream_data, :est_heading, vehicle.drive_state.heading),
+            shift_state:
+              observed_field(stream_data, :shift_state, vehicle.drive_state.shift_state)
         },
         charge_state: %{
           vehicle.charge_state
-          | battery_level: stream_data.soc
+          | battery_level: observed_field(stream_data, :soc, vehicle.charge_state.battery_level)
         },
         vehicle_state: %{
           vehicle.vehicle_state
-          | odometer: stream_data.odometer
+          | odometer: observed_field(stream_data, :odometer, vehicle.vehicle_state.odometer)
         }
     }
+  end
+
+  defp observed_field(%Stream.Data{} = frame, field, fallback) do
+    if Stream.Data.observed?(frame, field), do: Map.fetch!(frame, field), else: fallback
   end
 
   defp put_charge_defaults(vehicle) do

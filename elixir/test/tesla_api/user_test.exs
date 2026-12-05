@@ -78,6 +78,21 @@ defmodule TeslaApi.UserTest do
       assert {{:error, %Error{reason: :unauthorized}}, _log} = region(status: 401, body: %{})
     end
 
+    test "412 是 :partner_not_registered，不外露上游本文" do
+      assert {{:error,
+               %Error{reason: :partner_not_registered, message: "partner_not_registered"} = error},
+              _log} = region(status: 412, body: %{"error" => "secret-partner-body"})
+
+      refute inspect(error) =~ "secret-partner-body"
+    end
+
+    test "421 是 :incorrect_region，不外露上游本文" do
+      assert {{:error, %Error{reason: :incorrect_region, message: "incorrect_region"} = error},
+              _log} = region(status: 421, body: %{"error" => "secret-region-body"})
+
+      refute inspect(error) =~ "secret-region-body"
+    end
+
     test "429 是 :too_many_requests，並帶 retry-after 秒數" do
       assert {{:error, %Error{reason: :too_many_requests, message: 42}}, _log} =
                region(status: 429, headers: [{"retry-after", "42"}], body: "")
@@ -202,6 +217,12 @@ defmodule TeslaApi.UserTest do
 
       assert {{:error, %Error{reason: :too_many_requests}}, _log} =
                verify_region(status: 429, body: "")
+
+      assert {{:error, %Error{reason: :partner_not_registered}}, _log} =
+               verify_region(status: 412, body: %{"error" => "account must be registered"})
+
+      assert {{:error, %Error{reason: :incorrect_region}}, _log} =
+               verify_region(status: 421, body: %{"error" => "wrong region"})
     end
   end
 end

@@ -45,7 +45,8 @@ defmodule TeslaMate.FleetTelemetry.MqttHandlerTest do
                range: 251,
                est_range: 201,
                heading: 270,
-               est_heading: 270
+               est_heading: 270,
+               observed: [:speed, :odometer, :soc, :range, :est_range, :heading, :est_heading]
              }
 
       refute_receive {:stream, _}, 60
@@ -71,7 +72,12 @@ defmodule TeslaMate.FleetTelemetry.MqttHandlerTest do
       assert_receive {:stream, %Data{soc: 80, speed: 30}}
 
       field(handler, "VehicleSpeed", "null")
-      assert_receive {:stream, %Data{soc: 80, speed: nil}}
+      assert_receive {:stream, %Data{soc: 80, speed: nil} = cleared}
+      assert Data.observed?(cleared, :soc)
+      assert Data.observed?(cleared, :speed)
+      refute Data.observed?(cleared, :est_lat)
+      refute Data.observed?(cleared, :est_lng)
+      refute Data.observed?(cleared, :elevation)
     end
 
     test "過大的車速、續航與充電功率不覆寫已確認讀數", %{handler: handler} do

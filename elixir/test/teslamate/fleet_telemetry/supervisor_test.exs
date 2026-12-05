@@ -146,8 +146,23 @@ defmodule TeslaMate.FleetTelemetry.SupervisorTest do
       assert {:error, {:already_started, ^pid}} = Api.stream(:telemetry_api, vin, receiver)
 
       publish(vin, "Location", ~s({"latitude":25.04,"longitude":121.56}))
+      publish(vin, "GpsHeading", "180")
       publish(vin, "VehicleSpeed", "42")
-      assert_receive %Data{speed: 42, est_lat: nil, est_lng: nil}
+
+      assert_receive %Data{
+                       speed: 42,
+                       est_lat: nil,
+                       est_lng: nil,
+                       elevation: nil,
+                       heading: nil,
+                       est_heading: nil
+                     } = frame
+
+      assert Data.observed?(frame, :speed)
+      refute Data.observed?(frame, :est_lat)
+      refute Data.observed?(frame, :est_lng)
+      refute Data.observed?(frame, :heading)
+      refute Data.observed?(frame, :est_heading)
 
       assert :ok = Api.sign_out(:telemetry_api)
       assert {:error, :not_signed_in} = Api.stream(:telemetry_api, vin, receiver)

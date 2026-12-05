@@ -63,6 +63,12 @@ defmodule TeslaApi.User do
   defp handle_response({:ok, %Tesla.Env{status: 401} = env}),
     do: error(:unauthorized, nil, env)
 
+  defp handle_response({:ok, %Tesla.Env{status: 412} = env}),
+    do: error(:partner_not_registered, "partner_not_registered", env)
+
+  defp handle_response({:ok, %Tesla.Env{status: 421} = env}),
+    do: error(:incorrect_region, "incorrect_region", env)
+
   defp handle_response({:ok, %Tesla.Env{status: 429} = env}),
     do: error(:too_many_requests, retry_after(env), env)
 

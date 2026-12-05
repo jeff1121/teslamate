@@ -31,19 +31,23 @@ defmodule TeslaApi.Auth.Refresh do
           %Tesla.Env{
             status: 200,
             body: %{"access_token" => token, "expires_in" => expires_in} = body
-          }},
+          } = env},
          auth
        )
-       when is_binary(token) and is_integer(expires_in) do
-    {:ok,
-     Auth.with_claims(%Auth{
-       token: token,
-       type: body["token_type"],
-       expires_in: expires_in,
-       # RFC 6749 §6: without a new refresh token the current one stays valid.
-       refresh_token: body["refresh_token"] || auth.refresh_token,
-       created_at: body["created_at"]
-     })}
+       when is_binary(token) and token != "" and is_integer(expires_in) and expires_in > 0 do
+    if String.trim(token) == "" do
+      error(:token_refresh, "invalid token response", env)
+    else
+      {:ok,
+       Auth.with_claims(%Auth{
+         token: token,
+         type: body["token_type"],
+         expires_in: expires_in,
+         # RFC 6749 §6: without a new refresh token the current one stays valid.
+         refresh_token: non_blank(body["refresh_token"]) || auth.refresh_token,
+         created_at: body["created_at"]
+       })}
+    end
   end
 
   # 不跟隨重導，也不將上游提供的目的網址帶入錯誤訊息。
@@ -73,6 +77,12 @@ defmodule TeslaApi.Auth.Refresh do
   defp error(reason, message, env) do
     {:error, Error.redacted(%Error{reason: reason, message: message, env: env})}
   end
+
+  defp non_blank(value) when is_binary(value) do
+    if String.trim(value) == "", do: nil, else: value
+  end
+
+  defp non_blank(_value), do: nil
 
   defp transport_message(%Mint.TransportError{reason: reason}), do: transport_message(reason)
   defp transport_message(reason) when is_atom(reason), do: Atom.to_string(reason)

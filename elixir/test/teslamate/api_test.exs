@@ -477,6 +477,9 @@ defmodule TeslaMate.ApiTest do
     for {label, reason, response} <- [
           {"伺服器錯誤", :region_lookup, {503, %{}}},
           {"權杖被拒", :unauthorized, {401, %{}}},
+          {"未完成 Partner 註冊", :partner_not_registered,
+           {412, %{"error" => "partner not registered"}}},
+          {"區域端點不符", :incorrect_region, {421, %{"error" => "wrong region"}}},
           {"被限流", :too_many_requests, {429, %{}}},
           {"回應格式不明", :region_lookup, {200, %{"response" => %{}}}}
         ] do

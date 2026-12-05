@@ -4,6 +4,7 @@ defmodule TeslaMate.Vehicles.Vehicle.TelemetryTest do
   import ExUnit.CaptureLog
 
   alias TeslaApi.Stream.Data, as: Observation
+  alias TeslaMate.Locations.GeoFence
   alias TeslaMate.Log.{Car, Drive}
   alias TeslaMate.Settings.CarSettings
   alias TeslaMate.Vehicles.Vehicle
@@ -292,9 +293,155 @@ defmodule TeslaMate.Vehicles.Vehicle.TelemetryTest do
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :charging}}}
 
       receiver.(%Observation{time: DateTime.from_unix!(now + 2, :millisecond), soc: 63})
-      assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :charging, battery_level: 63}}}
+
+      assert_receive {:pubsub,
+                      {:broadcast, _, _,
+                       %Summary{
+                         state: :charging,
+                         battery_level: 63,
+                         latitude: +0.0,
+                         longitude: +0.0
+                       }}}
+
       refute_receive :continue?, 180
       assert_receive :continue?
+      send(:"api_#{name}", :continue)
+    end
+
+    @tag :capture_log
+    test "在線與充電收到僅含電量的局部遙測時，保留既有座標、圍欄、海拔與里程", %{
+      test: name
+    } do
+      TerrainMock.declare([{{90.0, 45.0}, {:ok, 128}}])
+      on_exit(fn -> TerrainMock.declare([]) end)
+
+      now = ts()
+
+      online =
+        online_event(now,
+          drive_state: %{timestamp: now, latitude: 90, longitude: 45, heading: 135, power: 0},
+          charge_state: %{timestamp: now, battery_level: 60},
+          vehicle_state: %{timestamp: now, car_version: "", odometer: 100.0}
+        )
+
+      charging =
+        online_event(now + 10,
+          drive_state: %{
+            timestamp: now + 10,
+            latitude: 90,
+            longitude: 45,
+            heading: 135,
+            power: -11
+          },
+          charge_state: %{
+            timestamp: now + 10,
+            charging_state: "Charging",
+            charge_energy_added: 0.0,
+            battery_level: 60
+          },
+          vehicle_state: %{timestamp: now + 10, car_version: "", odometer: 100.0}
+        )
+
+      events = [{:ok, online}, held({:ok, charging}), fn -> Process.sleep(10_000) end]
+
+      :ok =
+        start_vehicle(name, events,
+          car: car(vin: @vin),
+          telemetry: [connected: true],
+          deps_clock: DrivePollingClock
+        )
+
+      assert_receive {ApiMock, {:stream, @vin, receiver}}
+
+      assert_receive {:pubsub,
+                      {:broadcast, _, _,
+                       %Summary{
+                         state: :online,
+                         battery_level: 60,
+                         latitude: 90,
+                         longitude: 45,
+                         heading: 135,
+                         geofence: %GeoFence{name: "South Pole"},
+                         elevation: 128,
+                         odometer: 160.93
+                       }}}
+
+      assert_receive :continue?
+
+      receiver.(%Observation{time: DateTime.from_unix!(now + 5, :millisecond), soc: 63})
+
+      assert_receive {:pubsub,
+                      {:broadcast, _, _,
+                       %Summary{
+                         state: :online,
+                         battery_level: 63,
+                         latitude: 90,
+                         longitude: 45,
+                         heading: 135,
+                         geofence: %GeoFence{name: "South Pole"},
+                         elevation: 128,
+                         odometer: 160.93
+                       }}}
+
+      send(:"api_#{name}", :continue)
+      assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :charging}}}
+
+      receiver.(%Observation{time: DateTime.from_unix!(now + 20, :millisecond), soc: 64})
+
+      assert_receive {:pubsub,
+                      {:broadcast, _, _,
+                       %Summary{
+                         state: :charging,
+                         battery_level: 64,
+                         latitude: 90,
+                         longitude: 45,
+                         heading: 135,
+                         geofence: %GeoFence{name: "South Pole"},
+                         elevation: 128,
+                         odometer: 160.93
+                       }}}
+    end
+
+    @tag :capture_log
+    test "僅含檔位的局部遙測啟動行程時，不覆寫既有車輛回應的位置與里程", %{test: name} do
+      now = ts()
+
+      online =
+        online_event(now,
+          drive_state: %{timestamp: now, latitude: 90, longitude: 45, heading: 90, power: 0},
+          charge_state: %{timestamp: now, battery_level: 72},
+          vehicle_state: %{timestamp: now, car_version: "", odometer: 250.0}
+        )
+
+      events = [{:ok, online}, held({:ok, online})]
+
+      :ok = start_vehicle(name, events, car: car(vin: @vin), telemetry: [connected: true])
+
+      assert_receive {ApiMock, {:stream, @vin, receiver}}
+      assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
+      assert_receive :continue?
+
+      receiver.(%Observation{time: DateTime.from_unix!(now + 5, :millisecond), shift_state: "D"})
+      assert_receive {:start_drive, _car}
+
+      assert_receive {:pubsub,
+                      {:broadcast, _, _,
+                       %Summary{
+                         state: :driving,
+                         shift_state: "D",
+                         latitude: 90,
+                         longitude: 45,
+                         heading: 90,
+                         battery_level: 72,
+                         odometer: 402.34
+                       }}}
+
+      {:driving, data} = :sys.get_state(name)
+      assert data.last_response.drive_state.latitude == 90
+      assert data.last_response.drive_state.longitude == 45
+      assert data.last_response.charge_state.battery_level == 72
+      assert data.last_response.vehicle_state.odometer == 250.0
+
       send(:"api_#{name}", :continue)
     end
 

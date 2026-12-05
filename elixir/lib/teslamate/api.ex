@@ -97,9 +97,19 @@ defmodule TeslaMate.Api do
   end
 
   defp filter_telemetry_location(%StreamData{} = frame, %Auth{} = auth) do
-    if Auth.has_scope?(auth, "vehicle_location"),
-      do: frame,
-      else: %StreamData{frame | est_lat: nil, est_lng: nil, elevation: nil}
+    if Auth.has_scope?(auth, "vehicle_location") do
+      frame
+    else
+      %StreamData{
+        frame
+        | est_lat: nil,
+          est_lng: nil,
+          elevation: nil,
+          heading: nil,
+          est_heading: nil
+      }
+      |> StreamData.drop_observed([:est_lat, :est_lng, :elevation, :heading, :est_heading])
+    end
   end
 
   defp filter_telemetry_location(event, _auth), do: event

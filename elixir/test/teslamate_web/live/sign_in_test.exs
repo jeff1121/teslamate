@@ -1,9 +1,11 @@
 defmodule TeslaMateWeb.SignInLiveTest do
   use TeslaMateWeb.ConnCase
 
+  import Mock
   import TestHelper, only: [eventually: 1]
 
   alias TeslaApi.Config
+  alias TeslaMate.Api
 
   defp start_api(name, sign_in) do
     api_name = :"api_#{name}"
@@ -141,5 +143,75 @@ defmodule TeslaMateWeb.SignInLiveTest do
 
     send(api, :release_sign_in)
     assert_redirect(view, "/", 1000)
+  end
+
+  describe "端對端 Fleet 登入區域回應錯誤（經真實 Api 與 Finch adapter）" do
+    for {status, body, expected_text} <- [
+          {412, %{"error" => "secret-partner-upstream"},
+           "Complete Partner registration in this Fleet region before signing in."},
+          {421, %{"error" => "secret-region-upstream"},
+           "These tokens are for a different Fleet region. Check TESLA_FLEET_REGION and authorize again."}
+        ] do
+      @tag :capture_log
+      test "區域端點回傳 HTTP #{status} 時顯示專屬錯誤且不外露上游本文", %{
+        conn: conn,
+        test: name
+      } do
+        {:ok, _} = Application.ensure_all_started(:fuse)
+        access = FleetJWT.build()
+        refreshed = FleetJWT.build(%{"jti" => "refreshed-#{unquote(status)}"})
+        auth_name = :"real_auth_#{name}"
+        vehicles_name = :"real_vehicles_#{name}"
+        api_name = :"real_api_#{name}"
+
+        start_supervised!({AuthMock, name: auth_name, tokens: nil, pid: self()})
+        start_supervised!({VehiclesMock, name: vehicles_name, pid: self()})
+
+        start_supervised!(
+          {Api,
+           name: api_name, auth: {AuthMock, auth_name}, vehicles: {VehiclesMock, vehicles_name}}
+        )
+
+        conn = put_connect_params(conn, %{api: {Api, api_name}})
+
+        with_mock Tesla.Adapter.Finch,
+          call: fn %Tesla.Env{} = env, _opts ->
+            case {env.method, URI.parse(env.url).path} do
+              {:post, "/oauth2/v3/token"} ->
+                {:ok,
+                 %{
+                   env
+                   | status: 200,
+                     headers: [],
+                     body: %{
+                       "access_token" => refreshed,
+                       "refresh_token" => "rotated-refresh",
+                       "expires_in" => 28_800
+                     }
+                 }}
+
+              {:get, "/api/1/users/region"} ->
+                {:ok,
+                 %{env | status: unquote(status), headers: [], body: unquote(Macro.escape(body))}}
+            end
+          end do
+          assert {:ok, view, _html} = live(conn, "/sign_in")
+
+          view
+          |> form("#tokens", tokens: %{access: access, refresh: "$refresh"})
+          |> render_submit()
+
+          eventually(fn ->
+            assert has_element?(view, "#fleet-sign-in-error", unquote(expected_text))
+          end)
+
+          html = render(view)
+          refute html =~ "secret-"
+          refute html =~ access
+          refute html =~ refreshed
+          refute Api.signed_in?(api_name)
+        end
+      end
+    end
   end
 end

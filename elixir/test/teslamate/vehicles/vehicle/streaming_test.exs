@@ -23,7 +23,8 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
       heading: 300,
       power: 0,
       soc: 60,
-      time: nil
+      time: nil,
+      observed: :all
     }
 
     func.(struct!(Stream.Data, Map.merge(base_attrs, data)))

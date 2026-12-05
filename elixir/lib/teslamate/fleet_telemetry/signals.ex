@@ -71,6 +71,7 @@ defmodule TeslaMate.FleetTelemetry.Signals do
   def stream_data(fields, time) do
     heading = fields |> Map.get(:heading) |> heading()
     {lat, lng} = Map.get(fields, :location) || {nil, nil}
+    power = fields |> power() |> round_or_nil()
 
     %TeslaApi.Stream.Data{
       time: time,
@@ -84,8 +85,35 @@ defmodule TeslaMate.FleetTelemetry.Signals do
       est_lat: lat,
       est_lng: lng,
       shift_state: Map.get(fields, :gear),
-      power: fields |> power() |> round_or_nil()
+      power: power,
+      observed: observed_fields(fields, power)
     }
+  end
+
+  defp observed_fields(fields, power) do
+    [
+      {Map.has_key?(fields, :speed), [:speed]},
+      {Map.has_key?(fields, :odometer), [:odometer]},
+      {Map.has_key?(fields, :soc), [:soc]},
+      {Map.has_key?(fields, :rated_range) or Map.has_key?(fields, :ideal_range), [:range]},
+      {Map.has_key?(fields, :est_range), [:est_range]},
+      {Map.has_key?(fields, :heading), [:heading, :est_heading]},
+      {Map.has_key?(fields, :location), [:est_lat, :est_lng]},
+      {Map.has_key?(fields, :gear), [:shift_state]},
+      {power_observed?(fields, power), [:power]}
+    ]
+    |> Enum.flat_map(fn
+      {true, keys} -> keys
+      {false, _keys} -> []
+    end)
+  end
+
+  defp power_observed?(_fields, power) when not is_nil(power), do: true
+
+  defp power_observed?(fields, nil) do
+    (Map.has_key?(fields, :pack_voltage) and Map.has_key?(fields, :pack_current)) or
+      Map.has_key?(fields, :ac_power) or
+      Map.has_key?(fields, :dc_power)
   end
 
   # 功率（kW）：放電為正、充電為負。

@@ -15,7 +15,7 @@ defmodule TeslaMate.Characterization.StreamFrame do
     fields =
       Map.new(Enum.zip(@columns, observations), fn {key, raw} -> {key, cast(key, raw)} end)
 
-    frame = struct!(Data, Map.put(fields, :time, time))
+    frame = struct!(Data, fields |> Map.put(:time, time) |> Map.put(:observed, :all))
     {:frame, if(valid?(frame), do: frame), time}
   end
 

@@ -76,16 +76,27 @@ defmodule TeslaApi.Auth.RefreshTest do
 
     # RFC 6749 §6
     test "keeps the current refresh token if the response brings no new one" do
-      body = %{"access_token" => "access", "expires_in" => 28_800}
-
-      assert {{:ok, %Auth{token: "access", refresh_token: "refresh-token"}}, _} =
-               refresh(status: 200, body: body)
+      for body <- [
+            %{"access_token" => "access", "expires_in" => 28_800},
+            %{"access_token" => "access", "refresh_token" => nil, "expires_in" => 28_800},
+            %{"access_token" => "access", "refresh_token" => "", "expires_in" => 28_800},
+            %{"access_token" => "access", "refresh_token" => "   ", "expires_in" => 28_800},
+            %{"access_token" => "access", "refresh_token" => 123, "expires_in" => 28_800},
+            %{"access_token" => "access", "refresh_token" => [], "expires_in" => 28_800}
+          ] do
+        assert {{:ok, %Auth{token: "access", refresh_token: "refresh-token"}}, _} =
+                 refresh(status: 200, body: body)
+      end
     end
 
     test "without an access token or its lifetime is an invalid response" do
       for response <- [
             [status: 200, body: %{"expires_in" => 28_800}],
+            [status: 200, body: %{"access_token" => "", "expires_in" => 28_800}],
+            [status: 200, body: %{"access_token" => "   ", "expires_in" => 28_800}],
             [status: 200, body: %{"access_token" => "access"}],
+            [status: 200, body: %{"access_token" => "access", "expires_in" => 0}],
+            [status: 200, body: %{"access_token" => "access", "expires_in" => -60}],
             [status: 200, headers: [{"content-type", "text/html"}], body: "<html></html>"],
             [status: 200, headers: [{"content-type", "application/json"}], body: "<html>"]
           ] do
