@@ -1,9 +1,35 @@
 defmodule TeslaMateWeb.SettingsLiveTest do
-  use TeslaMateWeb.ConnCase
+  use TeslaMateWeb.ConnCase, async: false
 
+  alias TeslaApi.Config
   alias TeslaMate.{Settings, Locations, Repo}
 
   import TestHelper, only: [decimal: 1]
+
+  defp configure_telemetry(enabled) do
+    previous = Application.fetch_env!(:teslamate, Config)
+    telemetry = %{previous.telemetry | enabled: enabled, host: "broker.example.invalid"}
+    Application.put_env(:teslamate, Config, %{previous | telemetry: telemetry})
+    on_exit(fn -> Application.put_env(:teslamate, Config, previous) end)
+  end
+
+  test "全域遙測停用時不覆寫單車設定，仍可調整純 REST 休眠時間", %{conn: conn} do
+    configure_telemetry(false)
+    car = car_fixture(settings: %{use_streaming_api: true, free_supercharging: false})
+    assert {:ok, view, _html} = live(conn, "/settings")
+
+    assert has_element?(view, "#fleet-telemetry-status", "Fleet Telemetry is disabled")
+    assert has_element?(view, "#car_settings_#{car.id}_use_streaming_api[disabled][checked]")
+    assert has_element?(view, "#car_settings_#{car.id}_suspend_min")
+
+    render_change(view, :change, %{
+      "car_settings_#{car.id}" => %{use_streaming_api: false, free_supercharging: true}
+    })
+
+    assert [settings] = Settings.get_car_settings()
+    assert settings.use_streaming_api
+    assert settings.free_supercharging
+  end
 
   describe "units" do
     test "unit of length: shows 'km' by default", %{conn: conn} do
@@ -528,10 +554,12 @@ defmodule TeslaMateWeb.SettingsLiveTest do
       assert Floki.find(html, ".car-order-row") == []
     end
 
-    test "hides most of the sleep mode settings if streaming is enabled", %{conn: conn} do
+    test "全域與單車遙測都啟用時使用遙測的休眠設定", %{conn: conn} do
+      configure_telemetry(true)
       car = car_fixture(settings: %{use_streaming_api: true})
 
-      assert {:ok, _view, html} = live(conn, "/settings")
+      assert {:ok, view, html} = live(conn, "/settings")
+      assert has_element?(view, "#fleet-telemetry-status", "enabled but not connected")
       html = Floki.parse_document!(html)
 
       assert [] = Floki.find(html, "#car_settings_#{car.id}_suspend_min")
@@ -601,6 +629,8 @@ defmodule TeslaMateWeb.SettingsLiveTest do
     end
 
     test "reacts to change events", %{conn: conn} do
+      configure_telemetry(true)
+
       car =
         car_fixture(
           settings: %{
@@ -668,7 +698,7 @@ defmodule TeslaMateWeb.SettingsLiveTest do
       assert [settings] = Settings.get_car_settings()
       assert settings.free_supercharging == true
 
-      ## Streaming API
+      ## Fleet Telemetry 選項
 
       assert [] ==
                html

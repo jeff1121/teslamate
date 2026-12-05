@@ -4,7 +4,7 @@ defmodule TeslaMateWeb.SettingsLive.Index do
   require Logger
 
   alias TeslaMate.Settings.{GlobalSettings, CarSettings}
-  alias TeslaMate.{Log, Settings, Updater, Api, Vehicles}
+  alias TeslaMate.{Log, Settings, Updater, Api, Vehicles, FleetTelemetry, Import}
   alias TeslaMateWeb.{CarTitle, VehicleReload}
 
   on_mount {TeslaMateWeb.InitAssigns, :locale}
@@ -24,7 +24,7 @@ defmodule TeslaMateWeb.SettingsLive.Index do
       page_title: gettext("Settings")
     }
 
-    {:ok, assign(socket, assigns)}
+    {:ok, socket |> assign(assigns) |> assign_telemetry_status()}
   end
 
   @impl true
@@ -85,27 +85,33 @@ defmodule TeslaMateWeb.SettingsLive.Index do
   end
 
   def handle_event("change", params, %{assigns: %{car_settings: settings, car: id}} = socket) do
-    params = params["car_settings_#{id}"]
-    {^id, entry} = List.keyfind(settings, id, 0)
+    with car_params when is_map(car_params) <- params["car_settings_#{id}"],
+         {^id, entry} <- List.keyfind(settings, id, 0) do
+      # 即使收到停用欄位的隱藏值或人工送出的事件，也保留單車設定。
+      params =
+        if telemetry_enabled?(), do: car_params, else: Map.delete(car_params, "use_streaming_api")
 
-    settings =
-      entry.original
-      |> Settings.update_car_settings(params)
-      |> case do
-        {:error, changeset} ->
-          Logger.warning(inspect(changeset))
-          List.keyreplace(settings, id, 0, {id, %{entry | changeset: changeset}})
+      settings =
+        entry.original
+        |> Settings.update_car_settings(params)
+        |> case do
+          {:error, changeset} ->
+            Logger.warning(inspect(changeset))
+            List.keyreplace(settings, id, 0, {id, %{entry | changeset: changeset}})
 
-        {:ok, car_settings} ->
-          new_entry = %{
-            original: car_settings,
-            changeset: Settings.change_car_settings(car_settings)
-          }
+          {:ok, car_settings} ->
+            new_entry = %{
+              original: car_settings,
+              changeset: Settings.change_car_settings(car_settings)
+            }
 
-          List.keyreplace(settings, id, 0, {id, new_entry})
-      end
+            List.keyreplace(settings, id, 0, {id, new_entry})
+        end
 
-    {:noreply, assign(socket, :car_settings, settings)}
+      {:noreply, assign(socket, :car_settings, settings) |> assign_telemetry_status()}
+    else
+      _ -> {:noreply, socket}
+    end
   end
 
   def handle_event("sign_out", _params, socket) do
@@ -171,6 +177,17 @@ defmodule TeslaMateWeb.SettingsLive.Index do
   end
 
   # Private
+
+  defp assign_telemetry_status(socket) do
+    enabled? = telemetry_enabled?()
+
+    assign(socket,
+      telemetry_enabled?: enabled?,
+      telemetry_connected?: enabled? and FleetTelemetry.connected?()
+    )
+  end
+
+  defp telemetry_enabled?, do: FleetTelemetry.enabled?() and not Import.enabled?()
 
   @language_tags (GlobalSettings.supported_languages() ++
                     [

@@ -5,6 +5,20 @@
   </ul>
 </nav>
 
+<section class="mb-5" aria-labelledby="fleet-status-title">
+  <h2 id="fleet-status-title" class="title is-4">{gettext("Fleet API")}</h2>
+  <p id="fleet-telemetry-status" role="status">
+    <%= cond do %>
+      <% @telemetry_connected? -> %>
+        {gettext("Fleet Telemetry is connected to its MQTT broker.")}
+      <% @telemetry_enabled? -> %>
+        {gettext("Fleet Telemetry is enabled but not connected to its MQTT broker.")}
+      <% true -> %>
+        {gettext("Fleet Telemetry is disabled. Vehicles use Fleet REST polling.")}
+    <% end %>
+  </p>
+</section>
+
 <%= if Enum.count(@car_settings) > 0 do %>
   <%= if Enum.count(@car_settings) > 1 do %>
     <div class="tabs is-centered is-boxed">
@@ -48,7 +62,7 @@
       <div class="column">
         <h2 class="title is-4">{gettext("Sleep Mode")}</h2>
 
-        <%= unless Ecto.Changeset.get_field(f.source, :use_streaming_api) do %>
+        <%= unless @telemetry_enabled? and Ecto.Changeset.get_field(f.source, :use_streaming_api) do %>
           <div class="field is-horizontal center-vertically">
             <div class="field-label is-normal">
               {label(f, :suspend_min, gettext("Time to Try Sleeping"), class: "label")}
@@ -137,17 +151,26 @@
 
     <div class="columns is-mobile is-centered">
       <div class="column">
-        <h2 class="title is-4">{gettext("Streaming API")}</h2>
+        <h2 class="title is-4">{gettext("Fleet Telemetry")}</h2>
         <div class="field is-horizontal center-vertically">
           <div class="field-label is-normal is-paddingless">
-            {label(f, :use_streaming_api, gettext("Enabled"), class: "label")}
+            {label(f, :use_streaming_api, gettext("Enable for this vehicle"), class: "label")}
           </div>
           <div class="field-body">
             <div class="field">
               <div class="control">
-                {checkbox(f, :use_streaming_api, class: "switch is-rounded is-success")}
+                {checkbox(f, :use_streaming_api,
+                  class: "switch is-rounded is-success",
+                  disabled: !@telemetry_enabled?,
+                  hidden_input: @telemetry_enabled?
+                )}
                 {label(f, :use_streaming_api, nil)}
               </div>
+              <p :if={!@telemetry_enabled?} class="help">
+                {gettext(
+                  "Configure Fleet Telemetry and set FLEET_TELEMETRY_ENABLED before enabling it for a vehicle."
+                )}
+              </p>
             </div>
           </div>
         </div>
