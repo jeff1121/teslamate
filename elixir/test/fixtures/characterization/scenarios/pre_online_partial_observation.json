@@ -7,25 +7,40 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Stream control too_many_disconnects while parked online (streaming): the handler monitors the stream process, disconnects it, waits for its DOWN and connects a new stream \u2014 pinned in the interactions section as a disconnect and a connect after the first serve, the serve before the delivery. The state stays online and nothing is written: the online terminal repeats without writing, no await. Twin of streaming_vehicle_offline in form; there the control triggers a state fetch that ends offline, here the connection is only renewed. The handler's one-second DOWN timeout is timing and never runs in the replay.",
+  "description": "包含里程與電量、未含功率的有效遙測也能觸發 REST 補齊，確認車輛醒來。原始串流時間先於兩筆有效的 REST 回應。",
   "events": [
     {
-      "snapshot": true,
+      "vehicle": {
+        "display_name": "blue",
+        "drive_state": { "timestamp": 1704067200000 },
+        "state": "asleep"
+      }
+    },
+    {
+      "vehicle": {
+        "display_name": "blue",
+        "state": "online"
+      }
+    },
+    {
+      "stream": "1704067230000,,10000,60,10,120,52.514521,13.350144,,,180,200,300"
+    },
+    {
       "vehicle": {
         "charge_state": {
-          "battery_level": 60,
+          "battery_level": 80,
           "battery_range": 240.0,
           "charging_state": "Disconnected",
           "est_battery_range": 230.5,
           "ideal_battery_range": 250.0,
-          "timestamp": 1704067200000,
-          "usable_battery_level": 59
+          "timestamp": 1704067240000,
+          "usable_battery_level": 79
         },
         "climate_state": {
           "inside_temp": 18.0,
           "is_climate_on": false,
           "outside_temp": 12.5,
-          "timestamp": 1704067200000
+          "timestamp": 1704067240000
         },
         "display_name": "blue",
         "drive_state": {
@@ -35,7 +50,7 @@
           "power": 0,
           "shift_state": null,
           "speed": null,
-          "timestamp": 1704067200000
+          "timestamp": 1704067240000
         },
         "id": 42,
         "state": "online",
@@ -43,7 +58,7 @@
           "car_type": "model3",
           "exterior_color": "DeepBlue",
           "spoiler_type": "None",
-          "timestamp": 1704067200000,
+          "timestamp": 1704067240000,
           "trim_badging": "74d",
           "wheel_type": "Pinwheel18"
         },
@@ -54,30 +69,27 @@
           "locked": true,
           "odometer": 10000.0,
           "sentry_mode": false,
-          "timestamp": 1704067200000
+          "timestamp": 1704067240000
         },
         "vin": "5YJ3E1EA1KF000001"
       }
     },
     {
-      "stream_control": "too_many_disconnects"
-    },
-    {
       "vehicle": {
         "charge_state": {
-          "battery_level": 60,
+          "battery_level": 80,
           "battery_range": 240.0,
           "charging_state": "Disconnected",
           "est_battery_range": 230.5,
           "ideal_battery_range": 250.0,
-          "timestamp": 1704067205000,
-          "usable_battery_level": 59
+          "timestamp": 1704067250000,
+          "usable_battery_level": 79
         },
         "climate_state": {
           "inside_temp": 18.0,
           "is_climate_on": false,
           "outside_temp": 12.5,
-          "timestamp": 1704067205000
+          "timestamp": 1704067250000
         },
         "display_name": "blue",
         "drive_state": {
@@ -87,7 +99,7 @@
           "power": 0,
           "shift_state": null,
           "speed": null,
-          "timestamp": 1704067205000
+          "timestamp": 1704067250000
         },
         "id": 42,
         "state": "online",
@@ -95,7 +107,7 @@
           "car_type": "model3",
           "exterior_color": "DeepBlue",
           "spoiler_type": "None",
-          "timestamp": 1704067205000,
+          "timestamp": 1704067250000,
           "trim_badging": "74d",
           "wheel_type": "Pinwheel18"
         },
@@ -106,7 +118,7 @@
           "locked": true,
           "odometer": 10000.0,
           "sentry_mode": false,
-          "timestamp": 1704067205000
+          "timestamp": 1704067250000
         },
         "vin": "5YJ3E1EA1KF000001"
       }

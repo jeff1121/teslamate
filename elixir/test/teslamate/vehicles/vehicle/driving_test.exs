@@ -525,7 +525,7 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
 
       d0 = DateTime.from_unix!(now_ts, :millisecond)
       assert_receive {:start_state, car, :online, date: ^d0}
-      assert_receive {ApiMock, {:stream, 1000, _}}
+      assert_receive {ApiMock, {:stream, "1000", _}}
       assert_receive {:insert_position, ^car, %{}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :driving}}}
@@ -537,7 +537,6 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
       assert_receive :continue?
       refute_receive _
       send(:"api_#{name}", :continue)
-      assert_receive {:"$websockex_cast", :disconnect}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :offline}}}
 
       # Logs previous drive
@@ -546,7 +545,6 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
 
       d1 = DateTime.from_unix!(now_ts + 1 + :timer.minutes(15), :millisecond)
       assert_receive {:start_state, ^car, :online, date: ^d1}
-      assert_receive {ApiMock, {:stream, 1000, _}}
       assert_receive {:insert_position, ^car, %{}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 
@@ -619,7 +617,7 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
     end
 
     @tag :capture_log
-    test "reconnects the stream when a drive resumes after an offline period",
+    test "REST 離線一段期間後，沿用遙測 Session 繼續同一行程",
          %{test: name} do
       now = DateTime.utc_now()
       now_ts = DateTime.to_unix(now, :millisecond)
@@ -647,7 +645,7 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
 
       d0 = DateTime.from_unix!(now_ts, :millisecond)
       assert_receive {:start_state, car, :online, date: ^d0}
-      assert_receive {ApiMock, {:stream, 1000, _}}
+      assert_receive {ApiMock, {:stream, "1000", _}}
       assert_receive {:insert_position, ^car, %{}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :driving}}}
@@ -656,13 +654,9 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
       assert_receive {:insert_position, drive, %{longitude: 0.1, speed: 48}}
       assert_receive {:insert_position, ^drive, %{longitude: 0.1, speed: 48}}
 
-      # Vehicle goes offline: the stream is disconnected
-      assert_receive {:"$websockex_cast", :disconnect}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :offline}}}, 500
 
-      # Vehicle comes back online mid-drive: the stream is reconnected
-      assert_receive {ApiMock, {:stream, 1000, _}}, 500
-
+      # REST 恢復時不重開仍存活的遙測 Session。
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :driving}}}
       assert_receive {:insert_position, drive, %{longitude: 0.2, speed: 32}}
       assert_receive {:insert_position, ^drive, %{longitude: 0.3}}
@@ -678,7 +672,7 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
     end
 
     @tag :capture_log
-    test "reconnects the stream when a drive resumes after a short unavailability",
+    test "REST 短暫不可達時不重開遙測 Session",
          %{test: name} do
       now = DateTime.utc_now()
       now_ts = DateTime.to_unix(now, :millisecond)
@@ -706,7 +700,7 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
 
       d0 = DateTime.from_unix!(now_ts, :millisecond)
       assert_receive {:start_state, car, :online, date: ^d0}
-      assert_receive {ApiMock, {:stream, 1000, _}}
+      assert_receive {ApiMock, {:stream, "1000", _}}
       assert_receive {:insert_position, ^car, %{}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :driving}}}
@@ -715,12 +709,7 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
       assert_receive {:insert_position, drive, %{longitude: 0.1, speed: 48}}
       assert_receive {:insert_position, ^drive, %{longitude: 0.1, speed: 48}}
 
-      # Vehicle becomes unavailable: the stream is disconnected
-      assert_receive {:"$websockex_cast", :disconnect}
-
-      # Vehicle comes back online mid-drive: the stream is reconnected
-      assert_receive {ApiMock, {:stream, 1000, _}}, 500
-
+      # 短暫失聯後，仍由現有遙測與 REST 更新同一行程。
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :driving}}}
       assert_receive {:insert_position, drive, %{longitude: 0.2, speed: 32}}
       assert_receive {:insert_position, ^drive, %{longitude: 0.3}}

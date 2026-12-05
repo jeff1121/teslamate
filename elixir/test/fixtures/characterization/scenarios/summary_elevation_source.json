@@ -11,7 +11,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Elevation per setup, along one drive north: without streaming the car reports none, so the summary shows the terrain elevation at the shown position — 34 m where the car is parked, 36 m at the first D poll's position 161 m further. Streaming is switched on while driving: the stream connects; the next poll looks up no terrain, and no frame has reported an elevation yet, so the topic keeps 36; the next frame's elevation (37) is shown. Streaming is switched off again: the stream disconnects and the elevation is at once the terrain elevation at the shown position, the frame's (38); the P poll that ends the drive shows the terrain elevation at its position (39). The asleep terminal sleeps the car through :start. Pin: elevation topic 34, 36, 37, 38, 39; one drive.",
+  "description": "同一趟行程切換海拔來源：純 REST 以地形海拔顯示停車處 34 公尺、第一筆行駛位置 36 公尺。開啟遙測後，下一筆輪詢位置沒有地形資料，且尚無串流海拔；因此不發佈新的海拔，MQTT 主題保留先前的 36。收到串流海拔 37 後優先顯示它。關閉遙測後改用目前位置的地形海拔 38，結束行程的輪詢位置為 39。驗證一筆行程，海拔主題序列為 34、36、37、38、39。",
   "events": [
     {
       "snapshot": true,

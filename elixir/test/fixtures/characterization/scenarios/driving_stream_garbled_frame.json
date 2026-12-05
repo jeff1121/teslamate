@@ -11,7 +11,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Driving (streaming) with a garbled frame: wire frames start a drive out of parked online, and between two D frames a frame arrives in another column layout than the one subscribed with — the power (5) in soc, the heading (105) in est_lat, the latitude in est_lng and shift_state, nothing in est_heading and power. The stream client drops it: it is neither shown in the summary nor handled by the state machine, so the drive goes on with the next D frame, the P poll closes it and the asleep terminal sleeps the car. Pin: positions only from the two D frames (latitude 52.52, 52.53) and the polls; battery_level stays 60, latitude never 105, longitude never 52.52, shift_state only D, P or empty; one drive.",
+  "description": "行駛中跳過無效觀測：兩筆 D 檔觀測之間的夾具欄位錯置，不能回報給車輛，也不能顯示在摘要。下一筆 D 檔觀測延續同一行程，P 檔的輪詢結果結束行程。應只有一筆行程；位置來自兩筆有效觀測與輪詢，電量維持 60%。",
   "events": [
     {
       "snapshot": true,
