@@ -259,6 +259,40 @@ defmodule TeslaApi.VehicleTest do
     end
   end
 
+  test "用量摘要只保存端點、狀態類別與可辨識的限流數值" do
+    start_supervised!(TeslaApi.Usage)
+
+    reply = fn %Tesla.Env{} = env ->
+      %Tesla.Env{
+        env
+        | status: 429,
+          headers: [
+            {"RateLimit-Data-Limit", "60"},
+            {"RateLimit-Data-Remaining", "10"},
+            {"RateLimit-Other-Remaining", "4"},
+            {"RateLimit-Data-Reset", "130"},
+            {"RateLimit-Unknown-Remaining", "synthetic-header-marker"}
+          ],
+          body: %{"error" => "synthetic-response-marker"}
+      }
+    end
+
+    with_mocks [adapter_mock(self(), reply)] do
+      assert {:error, %TeslaApi.Error{reason: :too_many_requests}} =
+               Vehicle.get(%Auth{token: "synthetic-token-marker"}, @vin)
+    end
+
+    snapshot = TeslaApi.Usage.snapshot()
+
+    assert snapshot == %{
+             counts: %{{:vehicle, :client_error} => 1},
+             rate_limits: %{vehicle: %{limit: 60, remaining: 4, reset: 130}}
+           }
+
+    refute inspect(snapshot) =~ "synthetic-"
+    refute inspect(snapshot) =~ @vin
+  end
+
   test "RateLimit-Reset 可以是 Unix 時間點" do
     reset_at = System.system_time(:second) + 600
 

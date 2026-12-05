@@ -1,7 +1,7 @@
 defmodule TeslaApi.Auth.Refresh do
   import TeslaApi.Auth, only: [post: 2]
 
-  alias TeslaApi.{Auth, Config, Error}
+  alias TeslaApi.{Auth, Config, Error, Usage}
 
   # 這兩種錯誤表示既有的刷新權杖已無法使用（RFC 6749 §5.2 與 Tesla 的定義）。
   @invalid_token_errors ~w(invalid_grant login_required)
@@ -21,6 +21,7 @@ defmodule TeslaApi.Auth.Refresh do
 
         (Config.auth_path() <> "/token")
         |> post(data)
+        |> Usage.observe(:refresh)
         |> handle_response(auth)
     end
   end

@@ -25,6 +25,7 @@ defmodule TeslaMate.Application do
           TeslaMate.Repo,
           TeslaMate.Vault,
           TeslaMate.HTTP,
+          TeslaApi.Usage,
           TeslaMate.Api,
           TeslaMate.Updater,
           {Phoenix.PubSub, name: TeslaMate.PubSub},

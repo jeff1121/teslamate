@@ -1,6 +1,6 @@
 defmodule TeslaApi.Vehicle do
   alias __MODULE__.State.{Charge, Climate, Drive, VehicleConfig, VehicleState}
-  alias TeslaApi.{Auth, Error}
+  alias TeslaApi.{Auth, Error, Usage}
 
   @type t :: %__MODULE__{}
 
@@ -39,6 +39,7 @@ defmodule TeslaApi.Vehicle do
         query: [page: page, per_page: @page_size],
         opts: [access_token: auth.token]
       )
+      |> Usage.observe(:vehicles)
 
     case response do
       {:ok, %Tesla.Env{status: status, body: %{"response" => vehicles} = body} = env}
@@ -123,6 +124,7 @@ defmodule TeslaApi.Vehicle do
     allow_location? = Auth.has_scope?(auth, "vehicle_location")
 
     TeslaApi.get(vehicle_path(vin), opts: [access_token: auth.token])
+    |> Usage.observe(:vehicle)
     |> handle_response(transform: &restrict_location(result(&1), allow_location?))
   end
 
@@ -140,6 +142,7 @@ defmodule TeslaApi.Vehicle do
       query: [endpoints: endpoints],
       opts: [access_token: auth.token]
     )
+    |> Usage.observe(:vehicle_data)
     |> handle_response(
       transform: &restrict_location(result(&1), include_location?),
       location_requested: include_location?
