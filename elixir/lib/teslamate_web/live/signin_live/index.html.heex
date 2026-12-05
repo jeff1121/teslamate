@@ -4,7 +4,6 @@
       :let={f}
       for={@changeset}
       id="tokens"
-      phx-change="validate"
       phx-submit="sign_in"
       class="box"
       as={:tokens}
@@ -88,7 +87,7 @@
               "is-link",
               if(@signing_in, do: "is-loading")
             ],
-            disabled: !@client_id_configured? or @signing_in or !@changeset.valid?,
+            disabled: !@client_id_configured? or @signing_in,
             phx_disable_with: gettext("Saving...")
           )}
         </div>

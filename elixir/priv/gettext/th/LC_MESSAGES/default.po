@@ -179,7 +179,7 @@ msgstr "บันทึก"
 
 #: lib/teslamate_web/live/charge_live/cost.html.heex:173
 #: lib/teslamate_web/live/geofence_live/form.html.heex:148
-#: lib/teslamate_web/live/signin_live/index.html.heex:92
+#: lib/teslamate_web/live/signin_live/index.html.heex:91
 #, elixir-autogen, elixir-format
 msgid "Saving..."
 msgstr "กำลังบันทึก..."
@@ -195,7 +195,7 @@ msgstr "จำนวนครั้งที่รถพยายามเข้
 msgid "min"
 msgstr "นาที"
 
-#: lib/teslamate_web/live/signin_live/index.ex:119
+#: lib/teslamate_web/live/signin_live/index.ex:112
 #, elixir-autogen, elixir-format
 msgid "Signed in successfully"
 msgstr "ลงชื่อเข้าใช้เรียบร้อย"
@@ -461,7 +461,7 @@ msgid "Time zone"
 msgstr "เขตเวลา"
 
 #: lib/teslamate_web/live/signin_live/index.ex:16
-#: lib/teslamate_web/live/signin_live/index.html.heex:83
+#: lib/teslamate_web/live/signin_live/index.html.heex:82
 #, elixir-autogen, elixir-format
 msgid "Sign in"
 msgstr "เข้าสู่ระบบ"
@@ -571,12 +571,12 @@ msgstr "มีการอัปเดตซอฟต์แวร์ (%{version}
 msgid "Sign out"
 msgstr "ออกจากระบบ"
 
-#: lib/teslamate_web/live/signin_live/index.html.heex:44
+#: lib/teslamate_web/live/signin_live/index.html.heex:43
 #, elixir-autogen, elixir-format
 msgid "Access Token"
 msgstr "โทเค็นการเข้าถึง"
 
-#: lib/teslamate_web/live/signin_live/index.html.heex:63
+#: lib/teslamate_web/live/signin_live/index.html.heex:62
 #, elixir-autogen, elixir-format
 msgid "Refresh Token"
 msgstr "รีเฟรชโทเค็น"
@@ -920,12 +920,12 @@ msgstr ""
 msgid "Free software under the AGPL-3.0-or-later, with ABSOLUTELY NO WARRANTY; you may redistribute it under its terms"
 msgstr ""
 
-#: lib/teslamate_web/live/signin_live/index.ex:79
+#: lib/teslamate_web/live/signin_live/index.ex:72
 #, elixir-autogen, elixir-format
 msgid "Sign in failed, see the logs for details"
 msgstr ""
 
-#: lib/teslamate_web/live/signin_live/index.ex:102
+#: lib/teslamate_web/live/signin_live/index.ex:95
 #, elixir-autogen, elixir-format
 msgid "Complete Partner registration in this Fleet region before signing in."
 msgstr ""
@@ -955,7 +955,7 @@ msgstr ""
 msgid "Fleet API"
 msgstr ""
 
-#: lib/teslamate_web/live/signin_live/index.html.heex:14
+#: lib/teslamate_web/live/signin_live/index.html.heex:13
 #, elixir-autogen, elixir-format
 msgid "Fleet API region: %{region}"
 msgstr ""
@@ -965,7 +965,7 @@ msgstr ""
 msgid "Fleet API usage and rate limits"
 msgstr ""
 
-#: lib/teslamate_web/live/signin_live/index.html.heex:21
+#: lib/teslamate_web/live/signin_live/index.html.heex:20
 #, elixir-autogen, elixir-format
 msgid "Fleet Client ID is configured."
 msgstr ""
@@ -1025,13 +1025,13 @@ msgstr ""
 msgid "Requests"
 msgstr ""
 
-#: lib/teslamate_web/live/signin_live/index.html.heex:33
+#: lib/teslamate_web/live/signin_live/index.html.heex:32
 #, elixir-autogen, elixir-format
 msgid "Run the bundled Tesla-oauth tool with your own Fleet application. Copy the Access Token and Refresh Token from its one-time result and paste them here."
 msgstr ""
 
-#: lib/teslamate_web/live/signin_live/index.ex:84
-#: lib/teslamate_web/live/signin_live/index.html.heex:23
+#: lib/teslamate_web/live/signin_live/index.ex:77
+#: lib/teslamate_web/live/signin_live/index.html.heex:22
 #, elixir-autogen, elixir-format
 msgid "Set TESLA_FLEET_CLIENT_ID and restart TeslaMate before signing in."
 msgstr ""
@@ -1046,27 +1046,27 @@ msgstr ""
 msgid "The Fleet token grants vehicle_location."
 msgstr ""
 
-#: lib/teslamate_web/live/signin_live/index.html.heex:29
+#: lib/teslamate_web/live/signin_live/index.html.heex:28
 #, elixir-autogen, elixir-format
 msgid "The bundled Tesla-oauth tool supports na and eu. For cn, use Tesla's official authorization flow and paste both Fleet tokens here."
 msgstr ""
 
-#: lib/teslamate_web/live/signin_live/index.ex:91
+#: lib/teslamate_web/live/signin_live/index.ex:84
 #, elixir-autogen, elixir-format
 msgid "These tokens are for a different Fleet region. Check TESLA_FLEET_REGION and authorize again."
 msgstr ""
 
-#: lib/teslamate_web/live/signin_live/index.ex:97
+#: lib/teslamate_web/live/signin_live/index.ex:90
 #, elixir-autogen, elixir-format
 msgid "These tokens lack vehicle_device_data. Authorize that permission and get new tokens."
 msgstr ""
 
-#: lib/teslamate_web/live/signin_live/index.ex:105
+#: lib/teslamate_web/live/signin_live/index.ex:98
 #, elixir-autogen, elixir-format
 msgid "Token refresh failed. Check your Fleet application settings and try again."
 msgstr ""
 
-#: lib/teslamate_web/live/signin_live/index.ex:87
+#: lib/teslamate_web/live/signin_live/index.ex:80
 #, elixir-autogen, elixir-format
 msgid "Tokens are invalid. Get a new pair from the same Fleet application."
 msgstr ""

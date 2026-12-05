@@ -39,22 +39,22 @@ defmodule TeslaMateWeb.SignInLiveTest do
     assert has_element?(view, "#fleet-client-status", "TESLA_FLEET_CLIENT_ID")
 
     params = %{tokens: %{access: "$access", refresh: "$refresh"}}
-    render_change(view, :validate, params)
     assert has_element?(view, "#tokens button[disabled]")
     render_submit(view, :sign_in, params)
     refute_receive {ApiMock, {:sign_in, _tokens}}, 50
   end
 
-  test "欄位驗證與重繪不把已貼入的權杖寫回頁面", %{conn: conn} do
+  test "貼入第二組權杖時不觸發重繪，無效提交亦不回顯內容", %{conn: conn} do
     assert {:ok, view, html} = live(conn, "/sign_in")
+    refute has_element?(view, "#tokens[phx-change]")
     assert has_element?(view, "#tokens input[type=password][name='tokens[access]']")
     assert has_element?(view, "#tokens input[type=password][name='tokens[refresh]']")
     refute html =~ "synthetic-client-id"
     refute html =~ "docs.teslamate.org/docs/installation/tokens"
 
-    html = view |> token_form() |> render_change()
+    html = render_submit(view, :sign_in, %{tokens: %{access: "$access"}})
     refute html =~ "$access"
-    refute html =~ "$refresh"
+    refute_receive {ApiMock, {:sign_in, _tokens}}, 50
   end
 
   defp token_form(view),
@@ -63,7 +63,6 @@ defmodule TeslaMateWeb.SignInLiveTest do
   defp submit_tokens(conn) do
     assert {:ok, view, _html} = live(conn, "/sign_in")
 
-    view |> token_form() |> render_change()
     view |> token_form() |> render_submit()
 
     assert_receive {ApiMock,

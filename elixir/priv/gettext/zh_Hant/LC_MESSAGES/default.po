@@ -179,7 +179,7 @@ msgstr "儲存"
 
 #: lib/teslamate_web/live/charge_live/cost.html.heex:173
 #: lib/teslamate_web/live/geofence_live/form.html.heex:148
-#: lib/teslamate_web/live/signin_live/index.html.heex:92
+#: lib/teslamate_web/live/signin_live/index.html.heex:91
 #, elixir-autogen, elixir-format
 msgid "Saving..."
 msgstr "儲存中"
@@ -195,7 +195,7 @@ msgstr "嘗試休眠前的等待時間"
 msgid "min"
 msgstr "分鐘"
 
-#: lib/teslamate_web/live/signin_live/index.ex:119
+#: lib/teslamate_web/live/signin_live/index.ex:112
 #, elixir-autogen, elixir-format
 msgid "Signed in successfully"
 msgstr "登入成功"
@@ -461,7 +461,7 @@ msgid "Time zone"
 msgstr "時區"
 
 #: lib/teslamate_web/live/signin_live/index.ex:16
-#: lib/teslamate_web/live/signin_live/index.html.heex:83
+#: lib/teslamate_web/live/signin_live/index.html.heex:82
 #, elixir-autogen, elixir-format
 msgid "Sign in"
 msgstr "登入"
@@ -570,12 +570,12 @@ msgstr "有可用的軟體更新（%{version}）"
 msgid "Sign out"
 msgstr "登出"
 
-#: lib/teslamate_web/live/signin_live/index.html.heex:44
+#: lib/teslamate_web/live/signin_live/index.html.heex:43
 #, elixir-autogen, elixir-format
 msgid "Access Token"
 msgstr "存取權杖（Access Token）"
 
-#: lib/teslamate_web/live/signin_live/index.html.heex:63
+#: lib/teslamate_web/live/signin_live/index.html.heex:62
 #, elixir-autogen, elixir-format
 msgid "Refresh Token"
 msgstr "更新權杖（Refresh Token）"
@@ -919,12 +919,12 @@ msgstr "有一輛車無法儲存到資料庫，請查看記錄。"
 msgid "Free software under the AGPL-3.0-or-later, with ABSOLUTELY NO WARRANTY; you may redistribute it under its terms"
 msgstr "依 AGPL-3.0-or-later 授權發布的自由軟體，完全不提供任何擔保；您可依其條款再散布"
 
-#: lib/teslamate_web/live/signin_live/index.ex:79
+#: lib/teslamate_web/live/signin_live/index.ex:72
 #, elixir-autogen, elixir-format
 msgid "Sign in failed, see the logs for details"
 msgstr "登入失敗，詳細資訊請查看記錄"
 
-#: lib/teslamate_web/live/signin_live/index.ex:102
+#: lib/teslamate_web/live/signin_live/index.ex:95
 #, elixir-autogen, elixir-format
 msgid "Complete Partner registration in this Fleet region before signing in."
 msgstr "請先在此 Fleet 區域完成合作夥伴（Partner）註冊，再登入。"
@@ -954,7 +954,7 @@ msgstr "端點"
 msgid "Fleet API"
 msgstr "Fleet API"
 
-#: lib/teslamate_web/live/signin_live/index.html.heex:14
+#: lib/teslamate_web/live/signin_live/index.html.heex:13
 #, elixir-autogen, elixir-format
 msgid "Fleet API region: %{region}"
 msgstr "Fleet API 區域：%{region}"
@@ -964,7 +964,7 @@ msgstr "Fleet API 區域：%{region}"
 msgid "Fleet API usage and rate limits"
 msgstr "Fleet API 用量與限流"
 
-#: lib/teslamate_web/live/signin_live/index.html.heex:21
+#: lib/teslamate_web/live/signin_live/index.html.heex:20
 #, elixir-autogen, elixir-format
 msgid "Fleet Client ID is configured."
 msgstr "已設定 Fleet Client ID。"
@@ -1024,13 +1024,13 @@ msgstr "剩餘額度"
 msgid "Requests"
 msgstr "請求數"
 
-#: lib/teslamate_web/live/signin_live/index.html.heex:33
+#: lib/teslamate_web/live/signin_live/index.html.heex:32
 #, elixir-autogen, elixir-format
 msgid "Run the bundled Tesla-oauth tool with your own Fleet application. Copy the Access Token and Refresh Token from its one-time result and paste them here."
 msgstr "請以自己註冊的 Fleet 應用程式執行隨附的 Tesla-oauth 工具，從一次性結果頁複製存取權杖與更新權杖，並貼到此處。"
 
-#: lib/teslamate_web/live/signin_live/index.ex:84
-#: lib/teslamate_web/live/signin_live/index.html.heex:23
+#: lib/teslamate_web/live/signin_live/index.ex:77
+#: lib/teslamate_web/live/signin_live/index.html.heex:22
 #, elixir-autogen, elixir-format
 msgid "Set TESLA_FLEET_CLIENT_ID and restart TeslaMate before signing in."
 msgstr "請先設定 TESLA_FLEET_CLIENT_ID 並重啟 TeslaMate，再登入。"
@@ -1045,27 +1045,27 @@ msgstr "Fleet 權杖未授予 vehicle_location。"
 msgid "The Fleet token grants vehicle_location."
 msgstr "Fleet 權杖已授予 vehicle_location。"
 
-#: lib/teslamate_web/live/signin_live/index.html.heex:29
+#: lib/teslamate_web/live/signin_live/index.html.heex:28
 #, elixir-autogen, elixir-format
 msgid "The bundled Tesla-oauth tool supports na and eu. For cn, use Tesla's official authorization flow and paste both Fleet tokens here."
 msgstr "隨附的 Tesla-oauth 工具支援 na 和 eu。如果使用 cn，請依 Tesla 官方授權流程取得兩個 Fleet 權杖並貼到此處。"
 
-#: lib/teslamate_web/live/signin_live/index.ex:91
+#: lib/teslamate_web/live/signin_live/index.ex:84
 #, elixir-autogen, elixir-format
 msgid "These tokens are for a different Fleet region. Check TESLA_FLEET_REGION and authorize again."
 msgstr "這組權杖適用於其他 Fleet 區域。請核對 TESLA_FLEET_REGION 並重新授權。"
 
-#: lib/teslamate_web/live/signin_live/index.ex:97
+#: lib/teslamate_web/live/signin_live/index.ex:90
 #, elixir-autogen, elixir-format
 msgid "These tokens lack vehicle_device_data. Authorize that permission and get new tokens."
 msgstr "這組權杖缺少 vehicle_device_data。請授予此權限並取得新權杖。"
 
-#: lib/teslamate_web/live/signin_live/index.ex:105
+#: lib/teslamate_web/live/signin_live/index.ex:98
 #, elixir-autogen, elixir-format
 msgid "Token refresh failed. Check your Fleet application settings and try again."
 msgstr "權杖更新失敗。請檢查 Fleet 應用程式設定後再試一次。"
 
-#: lib/teslamate_web/live/signin_live/index.ex:87
+#: lib/teslamate_web/live/signin_live/index.ex:80
 #, elixir-autogen, elixir-format
 msgid "Tokens are invalid. Get a new pair from the same Fleet application."
 msgstr "權杖無效。請使用同一個 Fleet 應用程式取得一組新權杖。"

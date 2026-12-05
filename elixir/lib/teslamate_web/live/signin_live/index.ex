@@ -24,15 +24,8 @@ defmodule TeslaMateWeb.SignInLive.Index do
     {:ok, assign(socket, assigns)}
   end
 
+  # 只在提交時驗證；貼入第二個欄位時不重繪，也不重複使用已輪替的權杖。
   @impl true
-  def handle_event("validate", %{"tokens" => attrs}, socket) when is_map(attrs) do
-    changeset = attrs |> Auth.change_tokens() |> Map.put(:action, :update) |> without_values()
-    {:noreply, assign(socket, changeset: changeset, error: nil)}
-  end
-
-  def handle_event("validate", _params, socket), do: {:noreply, socket}
-
-  # 同時只允許一次登入，避免重複使用已輪替的更新權杖。
   def handle_event("sign_in", _, %{assigns: %{signing_in: true}} = socket), do: {:noreply, socket}
 
   def handle_event("sign_in", _, %{assigns: %{client_id_configured?: false}} = socket),
