@@ -297,6 +297,13 @@ defmodule TeslaMate.Vehicles.Vehicle do
   def summary(pid) when is_pid(pid), do: GenStateMachine.call(pid, :summary)
   def summary(car_id), do: GenStateMachine.call(:"#{car_id}", :summary)
 
+  @doc "這台車的記錄程序是否已遇到定位拒絕；不執行 API 查詢。"
+  def location_denied?(car_id) when is_integer(car_id) do
+    GenStateMachine.call(:"#{car_id}", :location_denied?, 250)
+  catch
+    :exit, _reason -> false
+  end
+
   def busy?(car_id), do: GenStateMachine.call(:"#{car_id}", :busy?)
 
   def suspend_logging(car_id) do
@@ -362,6 +369,10 @@ defmodule TeslaMate.Vehicles.Vehicle do
 
   def handle_event({:call, from}, :summary, state, %Data{} = data) do
     {:keep_state_and_data, {:reply, from, summary(state, data)}}
+  end
+
+  def handle_event({:call, from}, :location_denied?, _state, %Data{location_denied?: denied?}) do
+    {:keep_state_and_data, {:reply, from, denied?}}
   end
 
   ### Busy?

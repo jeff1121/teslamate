@@ -3,8 +3,10 @@ defmodule TeslaMateWeb.SettingsLive.Index do
 
   require Logger
 
+  alias TeslaApi.Usage
   alias TeslaMate.Settings.{GlobalSettings, CarSettings}
   alias TeslaMate.{Log, Settings, Updater, Api, Vehicles, FleetTelemetry, Import}
+  alias TeslaMate.Vehicles.Vehicle
   alias TeslaMateWeb.{CarTitle, VehicleReload}
 
   on_mount {TeslaMateWeb.InitAssigns, :locale}
@@ -24,7 +26,8 @@ defmodule TeslaMateWeb.SettingsLive.Index do
       page_title: gettext("Settings")
     }
 
-    {:ok, socket |> assign(assigns) |> assign_telemetry_status()}
+    if connected?(socket), do: schedule_fleet_status()
+    {:ok, socket |> assign(assigns) |> assign_fleet_status()}
   end
 
   @impl true
@@ -40,7 +43,7 @@ defmodule TeslaMateWeb.SettingsLive.Index do
         _ -> car || first_car_id(settings)
       end
 
-    {:noreply, assign(socket, car: car)}
+    {:noreply, socket |> assign(car: car) |> assign_fleet_status()}
   end
 
   @impl true
@@ -108,7 +111,7 @@ defmodule TeslaMateWeb.SettingsLive.Index do
             List.keyreplace(settings, id, 0, {id, new_entry})
         end
 
-      {:noreply, assign(socket, :car_settings, settings) |> assign_telemetry_status()}
+      {:noreply, assign(socket, :car_settings, settings) |> assign_fleet_status()}
     else
       _ -> {:noreply, socket}
     end
@@ -171,6 +174,11 @@ defmodule TeslaMateWeb.SettingsLive.Index do
   end
 
   @impl true
+  def handle_info(:refresh_fleet_status, socket) do
+    schedule_fleet_status()
+    {:noreply, assign_fleet_status(socket)}
+  end
+
   def handle_info(msg, socket) do
     Logger.debug("Unexpected message: #{inspect(msg, pretty: true)}")
     {:noreply, socket}
@@ -178,16 +186,56 @@ defmodule TeslaMateWeb.SettingsLive.Index do
 
   # Private
 
-  defp assign_telemetry_status(socket) do
+  defp assign_fleet_status(socket) do
     enabled? = telemetry_enabled?()
+
+    authorization =
+      case Api.fleet_authorization() do
+        {:ok, authorization} -> authorization
+        {:error, :not_signed_in} -> nil
+      end
 
     assign(socket,
       telemetry_enabled?: enabled?,
-      telemetry_connected?: enabled? and FleetTelemetry.connected?()
+      telemetry_connected?: enabled? and FleetTelemetry.connected?(),
+      fleet_authorization: authorization,
+      fleet_vehicle_location_denied?: vehicle_location_denied?(socket.assigns.car, authorization),
+      fleet_usage: fleet_usage()
     )
   end
 
+  defp vehicle_location_denied?(car, %{location?: true}) when is_integer(car),
+    do: Vehicle.location_denied?(car)
+
+  defp vehicle_location_denied?(_car, _authorization), do: false
+
+  # 讀取記憶體內的狀態、授權與用量，不為畫面向 Tesla 發送請求。
+  defp schedule_fleet_status,
+    do: Process.send_after(self(), :refresh_fleet_status, :timer.seconds(5))
+
   defp telemetry_enabled?, do: FleetTelemetry.enabled?() and not Import.enabled?()
+
+  defp fleet_usage do
+    %{counts: counts, rate_limits: limits} = Usage.snapshot()
+
+    counts
+    |> Enum.group_by(fn {{endpoint, _status}, _count} -> endpoint end)
+    |> Enum.map(fn {endpoint, records} ->
+      status_counts = Map.new(records, fn {{_, status}, count} -> {status, count} end)
+      rate_limits = Map.get(limits, endpoint, %{})
+
+      %{
+        endpoint: endpoint,
+        total: status_counts |> Map.values() |> Enum.sum(),
+        payment_required: Map.get(status_counts, :payment_required, 0),
+        too_many_requests: Map.get(status_counts, :too_many_requests, 0),
+        limit: rate_limits[:limit],
+        remaining: rate_limits[:remaining],
+        reset: rate_limits[:reset]
+      }
+    end)
+    |> Enum.sort_by(& &1.endpoint)
+  end
 
   @language_tags (GlobalSettings.supported_languages() ++
                     [
