@@ -1,46 +1,35 @@
 defmodule TeslaApi.Stream.Data do
+  @moduledoc """
+  車輛狀態機使用的聚合觀測。車速為 mph，里程與續航為英里，缺少的欄位以 nil 表示。
+
+  `observed` 標記本幀實際觀測到的欄位集合：
+
+    * `nil`（預設）：局部觀測，僅非 `nil` 欄位視為本幀觀測值，避免覆寫既有的 REST 車況。
+    * `:all`：完整快照（相容既有特徵化重播夾具），所有欄位含 `nil` 皆視為觀測值。
+    * 欄位清單或 `MapSet`：僅列入的欄位（含明確清除為 `nil` 者）視為本幀觀測值。
+  """
+
   defstruct ~w(time speed odometer soc elevation est_heading est_lat est_lng power shift_state range
-               est_range heading)a
+               est_range heading)a ++ [observed: nil]
 
-  def into!(raw) do
-    data =
-      raw
-      |> Map.update(:time, nil, &to_dt/1)
-      |> Map.update(:elevation, nil, &to_i/1)
-      |> Map.update(:est_heading, nil, &to_i/1)
-      |> Map.update(:est_lat, nil, &to_f/1)
-      |> Map.update(:est_lng, nil, &to_f/1)
-      |> Map.update(:est_range, nil, &to_i/1)
-      |> Map.update(:heading, nil, &to_i/1)
-      |> Map.update(:odometer, nil, &to_f/1)
-      |> Map.update(:power, nil, &to_i/1)
-      |> Map.update(:range, nil, &to_i/1)
-      |> Map.update(:shift_state, nil, &to_s/1)
-      |> Map.update(:soc, nil, &to_i/1)
-      |> Map.update(:speed, nil, &to_i/1)
+  @doc "回傳指定欄位在本幀是否屬於實際觀測值。"
+  def observed?(%__MODULE__{observed: :all}, _field), do: true
 
-    struct!(__MODULE__, data)
-  end
+  def observed?(%__MODULE__{observed: nil} = frame, field),
+    do: not is_nil(Map.fetch!(frame, field))
 
-  defp to_s(""), do: nil
-  defp to_s(str), do: str
+  def observed?(%__MODULE__{observed: observed}, field) when is_list(observed),
+    do: field in observed
 
-  defp to_f(""), do: nil
-  defp to_f(str), do: parse(Float, str)
+  def observed?(%__MODULE__{observed: %MapSet{} = observed}, field),
+    do: MapSet.member?(observed, field)
 
-  defp to_i(""), do: nil
-  defp to_i(str), do: parse(Integer, str)
+  @doc "從局部觀測的已觀測欄位清單中移除指定欄位。"
+  def drop_observed(%__MODULE__{observed: observed} = frame, fields) when is_list(observed),
+    do: %__MODULE__{frame | observed: Enum.reject(observed, &(&1 in fields))}
 
-  defp parse(mod, str) when mod in [Integer, Float] do
-    case apply(mod, :parse, [str]) do
-      {f, ""} -> f
-      _ -> nil
-    end
-  end
+  def drop_observed(%__MODULE__{observed: %MapSet{} = observed} = frame, fields),
+    do: %__MODULE__{frame | observed: Enum.reduce(fields, observed, &MapSet.delete(&2, &1))}
 
-  defp to_dt(str) when is_binary(str) do
-    str
-    |> String.to_integer()
-    |> DateTime.from_unix!(:millisecond)
-  end
+  def drop_observed(%__MODULE__{} = frame, _fields), do: frame
 end

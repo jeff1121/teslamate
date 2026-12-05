@@ -6,6 +6,163 @@ defmodule TeslaMate.Vehicles.VehicleTest do
   alias TeslaMate.Log.{Car, Drive, Update}
 
   describe "starting" do
+    test "以車輛 VIN 查詢狀態及即時資料", %{test: name} do
+      timestamp = DateTime.utc_now() |> DateTime.to_unix(:millisecond)
+
+      :ok =
+        start_vehicle(name, [{:ok, online_event(timestamp)}],
+          observe_requests: true,
+          settings: %{use_streaming_api: false}
+        )
+
+      assert_receive {ApiMock, {:get_vehicle, "1000"}}
+      assert_receive {ApiMock, {:get_vehicle_with_state, "1000"}}
+    end
+
+    @tag :capture_log
+    test "單車定位遭拒後只用無定位請求，連重試失敗也保留降級", %{test: name} do
+      timestamp = DateTime.utc_now() |> DateTime.to_unix(:millisecond)
+      online = {:ok, online_event(timestamp)}
+
+      :ok =
+        start_vehicle(
+          name,
+          [online, {:error, :location_access_denied}, {:error, :timeout}, online],
+          observe_requests: true,
+          settings: %{use_streaming_api: false}
+        )
+
+      assert_receive {ApiMock, {:get_vehicle, "1000"}}
+      assert_receive {ApiMock, {:get_vehicle_with_state, "1000"}}
+      assert_receive {ApiMock, {:get_vehicle_with_state, "1000", [include_location: false]}}
+      assert_receive {ApiMock, {:get_vehicle_with_state, "1000", [include_location: false]}}
+
+      assert_receive {:pubsub,
+                      {:broadcast, _, _, %Summary{state: :online, latitude: nil, longitude: nil}}}
+
+      refute_received {:insert_position, _, _}
+    end
+
+    @tag :capture_log
+    test "無座標也能上線與發布電量，不新增位置或查地址", %{test: name} do
+      timestamp = DateTime.utc_now() |> DateTime.to_unix(:millisecond)
+
+      online =
+        online_event(timestamp,
+          drive_state: %{latitude: nil, longitude: nil},
+          charge_state: %{battery_level: 66, timestamp: timestamp}
+        )
+
+      :ok = start_vehicle(name, [{:ok, online}], settings: %{use_streaming_api: false})
+
+      assert_receive {:start_state, %Car{}, :online, date: _}
+
+      assert_receive {:pubsub,
+                      {:broadcast, _, _,
+                       %Summary{state: :online, battery_level: 66, latitude: nil}}}
+
+      refute_received {:insert_position, _, _}
+      refute_received {:find_address, _, _}
+    end
+
+    test "無座標的新充電仍發布電量與狀態，但不建立充電歷程", %{test: name} do
+      timestamp = DateTime.utc_now() |> DateTime.to_unix(:millisecond)
+
+      online =
+        online_event(timestamp,
+          drive_state: %{latitude: nil, longitude: nil},
+          charge_state: %{charging_state: "Charging", battery_level: 66, timestamp: timestamp}
+        )
+
+      :ok =
+        start_vehicle(name, [{:ok, online}],
+          settings: %{use_streaming_api: false},
+          deps_clock: Vehicle.Clock.Real
+        )
+
+      assert_receive {:pubsub,
+                      {:broadcast, _, _, %Summary{charging_state: "Charging", battery_level: 66}}}
+
+      refute_receive {:start_charging_process, _, _, _}
+      refute_received {:find_address, _, _}
+    end
+
+    @tag :capture_log
+    test "缺結束座標時仍完成已建立的充電歷程", %{test: name} do
+      timestamp = DateTime.utc_now() |> DateTime.to_unix(:millisecond)
+
+      charging =
+        online_event(timestamp,
+          charge_state: %{
+            charging_state: "Charging",
+            battery_level: 66,
+            ideal_battery_range: 120,
+            timestamp: timestamp
+          }
+        )
+
+      completed =
+        online_event(timestamp + 1_000,
+          drive_state: %{latitude: nil, longitude: nil},
+          charge_state: %{
+            charging_state: "Complete",
+            battery_level: 70,
+            ideal_battery_range: 130,
+            timestamp: timestamp + 1_000
+          }
+        )
+
+      :ok =
+        start_vehicle(name, [{:ok, charging}, {:ok, charging}, {:ok, completed}],
+          settings: %{use_streaming_api: false}
+        )
+
+      assert_receive {:insert_position, %Car{}, %{latitude: +0.0, longitude: +0.0}}
+      assert_receive {:start_charging_process, %Car{}, %{latitude: +0.0, longitude: +0.0}, _opts}
+      assert_receive {:complete_charging_process, %TeslaMate.Log.ChargingProcess{}}
+      refute_received {:insert_position, _, _}
+    end
+
+    for reason <- [:payment_required, :forbidden, :partner_not_registered, :incorrect_region] do
+      @tag :capture_log
+      @tag failure: reason
+      test "Fleet #{reason} 的長退避不會被手動請求繞過", %{test: name, failure: reason} do
+        :ok =
+          start_vehicle(name, [{:error, reason}],
+            observe_requests: true,
+            settings: %{use_streaming_api: false}
+          )
+
+        assert_receive {ApiMock, {:get_vehicle, "1000"}}
+        assert_receive {:pubsub, {:broadcast, _, _, %Summary{healthy: false}}}
+        assert GenStateMachine.call(name, :suspend_logging) == {:error, reason}
+        refute_receive {ApiMock, {_action, "1000"}}, 120
+      end
+    end
+
+    @tag :capture_log
+    test "手動查詢遇到限流後，再次請求不會接觸上游", %{test: name} do
+      timestamp = DateTime.utc_now() |> DateTime.to_unix(:millisecond)
+      online = {:ok, online_event(timestamp)}
+      events = [online, online, {:error, :too_many_requests, 900}]
+
+      :ok =
+        start_vehicle(name, events,
+          observe_requests: true,
+          settings: %{use_streaming_api: false},
+          deps_clock: Vehicle.Clock.Real
+        )
+
+      assert_receive {ApiMock, {:get_vehicle, "1000"}}
+      assert_receive {ApiMock, {:get_vehicle_with_state, "1000"}}
+      assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
+
+      assert GenStateMachine.call(name, :suspend_logging) == {:error, {:too_many_requests, 900}}
+      assert_receive {ApiMock, {:get_vehicle_with_state, "1000"}}
+      assert GenStateMachine.call(name, :suspend_logging) == {:error, {:too_many_requests, 900}}
+      refute_received {ApiMock, {_action, "1000"}}
+    end
+
     test "does not fetch again after an import completes", %{test: name} do
       parent = self()
 
@@ -47,7 +204,7 @@ defmodule TeslaMate.Vehicles.VehicleTest do
       :ok = start_vehicle(name, events)
 
       assert_receive {:start_state, car, :online, date: _}
-      assert_receive {ApiMock, {:stream, 1000, _}}
+      assert_receive {ApiMock, {:stream, "1000", _}}
       assert_receive {:insert_position, ^car, %{}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 
@@ -94,7 +251,7 @@ defmodule TeslaMate.Vehicles.VehicleTest do
       :ok = start_vehicle(name, events)
 
       assert_receive {:start_state, car, :online, date: _}
-      assert_receive {ApiMock, {:stream, 1000, _}}
+      assert_receive {ApiMock, {:stream, "1000", _}}
       assert_receive {:insert_position, ^car, %{}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 
@@ -125,7 +282,7 @@ defmodule TeslaMate.Vehicles.VehicleTest do
       assert :ok = Vehicle.resume_logging(name)
 
       assert_receive {:start_state, ^car, :online, date: _}
-      assert_receive {ApiMock, {:stream, 1000, _}}
+      assert_receive {ApiMock, {:stream, "1000", _}}
       assert_receive {:insert_position, ^car, %{}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 
@@ -154,7 +311,7 @@ defmodule TeslaMate.Vehicles.VehicleTest do
       assert :ok = Vehicle.resume_logging(name)
 
       assert_receive {:start_state, ^car, :online, date: _}
-      assert_receive {ApiMock, {:stream, 1000, _}}
+      assert_receive {ApiMock, {:stream, "1000", _}}
       assert_receive {:insert_position, ^car, %{}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 
@@ -223,7 +380,7 @@ defmodule TeslaMate.Vehicles.VehicleTest do
 
       # Online
       assert_receive {:start_state, car, :online, date: _}
-      assert_receive {ApiMock, {:stream, 1000, _}}
+      assert_receive {ApiMock, {:stream, "1000", _}}
       assert_receive {:insert_position, ^car, %{}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online, healthy: true}}}
 
@@ -247,7 +404,7 @@ defmodule TeslaMate.Vehicles.VehicleTest do
       :ok = start_vehicle(name, events)
 
       assert_receive {:start_state, car, :online, date: _}
-      assert_receive {ApiMock, {:stream, 1000, _}}
+      assert_receive {ApiMock, {:stream, "1000", _}}
       assert_receive {:insert_position, ^car, %{}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online, healthy: true}}}
 
@@ -271,12 +428,12 @@ defmodule TeslaMate.Vehicles.VehicleTest do
       :ok = start_vehicle(name, events)
 
       assert_receive {:start_state, car, :online, date: _}
-      assert_receive {ApiMock, {:stream, 1000, _}}
+      assert_receive {ApiMock, {:stream, "1000", _}}
       assert_receive {:insert_position, ^car, %{}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 
       assert_receive {:start_state, ^car, :asleep, [date: _]}
-      assert_receive {:"$websockex_cast", :disconnect}
+      assert_stream_disconnected()
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :asleep}}}
 
       refute_receive _
@@ -308,7 +465,7 @@ defmodule TeslaMate.Vehicles.VehicleTest do
 
       # Online
       assert_receive {:start_state, car, :online, date: _}
-      assert_receive {ApiMock, {:stream, 1000, _}}
+      assert_receive {ApiMock, {:stream, "1000", _}}
       assert_receive {:insert_position, ^car, %{}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online, healthy: true}}}
 
@@ -351,7 +508,7 @@ defmodule TeslaMate.Vehicles.VehicleTest do
       :ok = start_vehicle(name, events)
 
       assert_receive {:start_state, car, :online, date: _}
-      assert_receive {ApiMock, {:stream, 1000, _}}
+      assert_receive {ApiMock, {:stream, "1000", _}}
       assert_receive {:insert_position, ^car, %{}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :driving}}}
@@ -362,7 +519,7 @@ defmodule TeslaMate.Vehicles.VehicleTest do
       assert_receive {:insert_position, ^drive, %{longitude: 0.1, speed: 80}}
       assert_receive {:close_drive, ^drive}
       assert_drive_addresses_put()
-      assert_receive {:"$websockex_cast", :disconnect}
+      assert_stream_disconnected()
 
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :start}}}
 
@@ -405,7 +562,7 @@ defmodule TeslaMate.Vehicles.VehicleTest do
 
       # Online
       assert_receive {:start_state, car, :online, date: _}
-      assert_receive {ApiMock, {:stream, 1000, _}}
+      assert_receive {ApiMock, {:stream, "1000", _}}
       assert_receive {:insert_position, ^car, %{}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online, healthy: true}}}
 
@@ -479,7 +636,7 @@ defmodule TeslaMate.Vehicles.VehicleTest do
       :ok = start_vehicle(name, events)
 
       assert_receive {:start_state, _car, :online, date: _}
-      assert_receive {ApiMock, {:stream, 1000, _}}
+      assert_receive {ApiMock, {:stream, "1000", _}}
 
       for _ <- 1..10 do
         assert %Summary{state: :online, healthy: true} = Vehicle.summary(name)
@@ -503,7 +660,7 @@ defmodule TeslaMate.Vehicles.VehicleTest do
         :ok = start_vehicle(name, events)
 
         assert_receive {:start_state, car, :online, date: _}
-        assert_receive {ApiMock, {:stream, 1000, _}}
+        assert_receive {ApiMock, {:stream, "1000", _}}
         assert_receive {:insert_position, ^car, %{}}
 
         assert_receive {:pubsub,
@@ -511,7 +668,7 @@ defmodule TeslaMate.Vehicles.VehicleTest do
 
         state = String.to_existing_atom(state)
         assert_receive {:start_state, ^car, ^state, [date: _]}
-        assert_receive {:"$websockex_cast", :disconnect}
+        assert_stream_disconnected()
 
         assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: ^state, display_name: "foo"}}}
 
@@ -532,12 +689,12 @@ defmodule TeslaMate.Vehicles.VehicleTest do
       :ok = start_vehicle(name, events)
 
       assert_receive {:start_state, car, :online, date: _}
-      assert_receive {ApiMock, {:stream, 1000, _}}
+      assert_receive {ApiMock, {:stream, "1000", _}}
       assert_receive {:insert_position, ^car, %{}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online, display_name: "foo"}}}
 
       assert_receive {:start_state, ^car, :asleep, [date: _]}
-      assert_receive {:"$websockex_cast", :disconnect}
+      assert_stream_disconnected()
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :asleep, display_name: "bar"}}}
       # the observed name is broadcast once the response is handled
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :start, display_name: "bar"}}}
@@ -557,7 +714,7 @@ defmodule TeslaMate.Vehicles.VehicleTest do
       :ok = start_vehicle(name, events)
 
       assert_receive {:start_state, car, :online, date: _}
-      assert_receive {ApiMock, {:stream, 1000, _}}
+      assert_receive {ApiMock, {:stream, "1000", _}}
       assert_receive {:insert_position, ^car, %{}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online, display_name: "foo"}}}
 
@@ -582,7 +739,7 @@ defmodule TeslaMate.Vehicles.VehicleTest do
       date = DateTime.from_unix!(now_ts, :millisecond)
 
       assert_receive {:start_state, car, :online, date: _}
-      assert_receive {ApiMock, {:stream, 1000, _}}
+      assert_receive {ApiMock, {:stream, "1000", _}}
       assert_receive {:insert_position, ^car, %{}}
       assert_receive {:insert_missed_update, ^car, "42.42.42.0 b2ab650", date: ^date}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
@@ -604,7 +761,7 @@ defmodule TeslaMate.Vehicles.VehicleTest do
       date = DateTime.from_unix!(now_ts, :millisecond)
 
       assert_receive {:start_state, car, :online, date: _}
-      assert_receive {ApiMock, {:stream, 1000, _}}
+      assert_receive {ApiMock, {:stream, "1000", _}}
       assert_receive {:insert_position, ^car, %{}}
       assert_receive {:insert_missed_update, ^car, "2020.12.10 e0ccfda3d911", date: ^date}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
@@ -663,7 +820,7 @@ defmodule TeslaMate.Vehicles.VehicleTest do
       :ok = start_vehicle(name, events, last_update: nil)
 
       assert_receive {:start_state, car, :online, date: _}
-      assert_receive {ApiMock, {:stream, 1000, _}}
+      assert_receive {ApiMock, {:stream, "1000", _}}
       assert_receive {:insert_position, ^car, %{}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 

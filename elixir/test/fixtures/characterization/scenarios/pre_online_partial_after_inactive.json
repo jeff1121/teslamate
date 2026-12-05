@@ -7,10 +7,28 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Rate limiting keeps the vehicle healthy: twin of vehicle_health_api_errors with its four generic errors replaced by four too_many_request responses (retry after 900 s). The fetch-result handler's too_many_request clause backs off by the retry-after seconds without melting the api_error fuse, so healthy stays true where the generic errors publish false; the state stays online. The backoff itself is timing and not visible. Outside the healthy topic the golden is expected to equal vehicle_health_api_errors. The online terminal stays online and writes nothing.",
+  "description": "遙測探測先回報靜默，隨後收到不含功率但可用的觀測；仍從 Fleet REST 取得完整車況並轉為在線。",
   "events": [
     {
-      "snapshot": true,
+      "vehicle": {
+        "display_name": "blue",
+        "drive_state": { "timestamp": 1704067200000 },
+        "state": "asleep"
+      }
+    },
+    {
+      "vehicle": {
+        "display_name": "blue",
+        "state": "online"
+      }
+    },
+    {
+      "stream_control": "inactive"
+    },
+    {
+      "stream": "1704067230000,,10000,60,10,120,52.514521,13.350144,,,180,200,300"
+    },
+    {
       "vehicle": {
         "charge_state": {
           "battery_level": 80,
@@ -18,14 +36,14 @@
           "charging_state": "Disconnected",
           "est_battery_range": 230.5,
           "ideal_battery_range": 250.0,
-          "timestamp": 1704067200000,
+          "timestamp": 1704067240000,
           "usable_battery_level": 79
         },
         "climate_state": {
           "inside_temp": 18.0,
           "is_climate_on": false,
           "outside_temp": 12.5,
-          "timestamp": 1704067200000
+          "timestamp": 1704067240000
         },
         "display_name": "blue",
         "drive_state": {
@@ -35,7 +53,7 @@
           "power": 0,
           "shift_state": null,
           "speed": null,
-          "timestamp": 1704067200000
+          "timestamp": 1704067240000
         },
         "id": 42,
         "state": "online",
@@ -43,7 +61,7 @@
           "car_type": "model3",
           "exterior_color": "DeepBlue",
           "spoiler_type": "None",
-          "timestamp": 1704067200000,
+          "timestamp": 1704067240000,
           "trim_badging": "74d",
           "wheel_type": "Pinwheel18"
         },
@@ -54,7 +72,7 @@
           "locked": true,
           "odometer": 10000.0,
           "sentry_mode": false,
-          "timestamp": 1704067200000
+          "timestamp": 1704067240000
         },
         "vin": "5YJ3E1EA1KF000001"
       }
@@ -67,14 +85,14 @@
           "charging_state": "Disconnected",
           "est_battery_range": 230.5,
           "ideal_battery_range": 250.0,
-          "timestamp": 1704067210000,
+          "timestamp": 1704067250000,
           "usable_battery_level": 79
         },
         "climate_state": {
           "inside_temp": 18.0,
           "is_climate_on": false,
           "outside_temp": 12.5,
-          "timestamp": 1704067210000
+          "timestamp": 1704067250000
         },
         "display_name": "blue",
         "drive_state": {
@@ -84,7 +102,7 @@
           "power": 0,
           "shift_state": null,
           "speed": null,
-          "timestamp": 1704067210000
+          "timestamp": 1704067250000
         },
         "id": 42,
         "state": "online",
@@ -92,7 +110,7 @@
           "car_type": "model3",
           "exterior_color": "DeepBlue",
           "spoiler_type": "None",
-          "timestamp": 1704067210000,
+          "timestamp": 1704067250000,
           "trim_badging": "74d",
           "wheel_type": "Pinwheel18"
         },
@@ -103,76 +121,7 @@
           "locked": true,
           "odometer": 10000.0,
           "sentry_mode": false,
-          "timestamp": 1704067210000
-        },
-        "vin": "5YJ3E1EA1KF000001"
-      }
-    },
-    {
-      "error": {
-        "too_many_request": 900
-      }
-    },
-    {
-      "error": {
-        "too_many_request": 900
-      }
-    },
-    {
-      "error": {
-        "too_many_request": 900
-      }
-    },
-    {
-      "error": {
-        "too_many_request": 900
-      }
-    },
-    {
-      "vehicle": {
-        "charge_state": {
-          "battery_level": 80,
-          "battery_range": 240.0,
-          "charging_state": "Disconnected",
-          "est_battery_range": 230.5,
-          "ideal_battery_range": 250.0,
-          "timestamp": 1704067220000,
-          "usable_battery_level": 79
-        },
-        "climate_state": {
-          "inside_temp": 18.0,
-          "is_climate_on": false,
-          "outside_temp": 12.5,
-          "timestamp": 1704067220000
-        },
-        "display_name": "blue",
-        "drive_state": {
-          "heading": 120,
-          "latitude": 52.514521,
-          "longitude": 13.350144,
-          "power": 0,
-          "shift_state": null,
-          "speed": null,
-          "timestamp": 1704067220000
-        },
-        "id": 42,
-        "state": "online",
-        "vehicle_config": {
-          "car_type": "model3",
-          "exterior_color": "DeepBlue",
-          "spoiler_type": "None",
-          "timestamp": 1704067220000,
-          "trim_badging": "74d",
-          "wheel_type": "Pinwheel18"
-        },
-        "vehicle_id": 1000,
-        "vehicle_state": {
-          "car_version": "2026.20.1 abc123",
-          "is_user_present": false,
-          "locked": true,
-          "odometer": 10000.0,
-          "sentry_mode": false,
-          "timestamp": 1704067220000
+          "timestamp": 1704067250000
         },
         "vin": "5YJ3E1EA1KF000001"
       }

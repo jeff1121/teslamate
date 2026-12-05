@@ -62,6 +62,16 @@ h1 {
   border-radius: 12px;
   background: var(--panel);
 }
+.grant-details {
+  margin: 0 0 16px;
+}
+.grant-details dt {
+  font-weight: 650;
+}
+.grant-details dd {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
 label {
   display: block;
   margin-bottom: 8px;

@@ -108,16 +108,16 @@ defmodule TeslaMate.CharacterizationTest do
   end
 
   @tag :tmp_dir
-  test "an unsupported stream_control raises naming the allowed controls", %{tmp_dir: tmp} do
+  test "舊串流控制不再受理，錯誤說明可用的控制事件", %{tmp_dir: tmp} do
     scenario =
-      base_scenario("stream control probe", [
-        %{"stream_control" => "reconnected"},
+      base_scenario("舊串流控制測試", [
+        %{"stream_control" => "tokens_expired"},
         park_event(1_704_067_200_000)
       ])
 
-    assert_raise ArgumentError, ~r/unsupported stream_control "reconnected" — allowed:/, fn ->
-      Characterization.record_pair(tmp_pair(tmp, "stream_control", scenario))
-    end
+    assert_raise ArgumentError,
+                 ~r/不支援 stream_control "tokens_expired"，可用值：inactive, session_stopped, vehicle_offline/,
+                 fn -> Characterization.record_pair(tmp_pair(tmp, "stream_control", scenario)) end
   end
 
   @tag :tmp_dir

@@ -30,13 +30,19 @@ defmodule TeslaMate.VehicleCase do
     locations_name = :"locations_#{name}"
     vehicles_name = :"vehicles_#{name}"
     pubsub_name = :"pubsub_#{name}"
+    telemetry_name = :"telemetry_#{name}"
 
     {:ok, _pid} = start_supervised({LogMock, name: log_name, pid: self(), last_update: last})
-    {:ok, _pid} = start_supervised({ApiMock, name: api_name, events: events, pid: self()})
+    api_opts = [name: api_name, events: events, pid: self()]
+    api_opts = Keyword.merge(api_opts, Keyword.take(opts, [:observe_requests, :stream]))
+    {:ok, _pid} = start_supervised({ApiMock, api_opts})
     {:ok, _pid} = start_supervised({SettingsMock, name: settings_name, pid: self()})
     {:ok, _pid} = start_supervised({VehiclesMock, name: vehicles_name, pid: self()})
     {:ok, _pid} = start_supervised({PubSubMock, name: pubsub_name, pid: self()})
     {:ok, _pid} = start_supervised({LocationsMock, name: locations_name, pid: self()})
+
+    telemetry_opts = Keyword.merge(Keyword.get(opts, :telemetry, []), name: telemetry_name)
+    {:ok, _pid} = start_supervised({TelemetryMock, telemetry_opts})
 
     opts =
       Keyword.put_new_lazy(opts, :car, fn ->
@@ -64,7 +70,8 @@ defmodule TeslaMate.VehicleCase do
         deps_settings: {SettingsMock, settings_name},
         deps_locations: {LocationsMock, locations_name},
         deps_vehicles: {VehiclesMock, vehicles_name},
-        deps_pubsub: {PubSubMock, pubsub_name}
+        deps_pubsub: {PubSubMock, pubsub_name},
+        deps_telemetry: {TelemetryMock, telemetry_name}
       ]
       |> Enum.filter(fn
         {:deps_log, _} -> mock_log?
@@ -72,12 +79,23 @@ defmodule TeslaMate.VehicleCase do
         _ -> true
       end)
 
+    opts = Keyword.drop(opts, [:telemetry, :stream])
     {:ok, _pid} = start_supervised({Vehicle, Keyword.merge(opts, deps)})
 
     assert_receive {SettingsMock, :subscribe_to_changes}
 
     :ok
   end
+
+  # 在測試程序觀察 Session.disconnect/1 的非同步中斷契約。
+  def assert_stream_disconnected(timeout \\ nil) do
+    if timeout,
+      do: assert_receive({:"$gen_cast", :disconnect}, timeout),
+      else: assert_receive({:"$gen_cast", :disconnect})
+  end
+
+  def refute_stream_disconnected(timeout \\ 100),
+    do: refute_receive({:"$gen_cast", :disconnect}, timeout)
 
   # An API event that announces :continue? to the calling test and is served
   # only once the test sends :continue to the API mock (:"api_<name>").

@@ -74,34 +74,23 @@ teslamate_1     | 2021-03-16 12:03:28.139 car_id=1 [info] Disconnecting ...
 
 ![image](https://user-images.githubusercontent.com/2128464/111361149-38238380-8696-11eb-950d-aba298206d2d.png)
 
-**Note!** If you are using some other data logger like TeslaFi at the same time, the sleep attempts probably fail as the other data logger is keeping the car awake. Especially calling the [Vehicle Data API](https://www.teslaapi.io/vehicles/state-and-settings#vehicle-data) will reset the car's inactivity timer.
+若同時使用其他車況記錄服務，頻繁讀取詳細資料可能影響休眠，也可能額外計費。
 
-## Why am I missing data when not using the Streaming API?
+## 為什麼純 Fleet REST 會缺少部分資料？
 
-The problem with the polling mode is that the car does not fall asleep before it have been inactive for some 15 minutes. TeslaMate will suspend all polling after the car has been idle for 3 minutes (the 'Idle Time Before Trying to Sleep' setting), and will resume polling 15 minutes later (the 'Time to Try Sleeping' setting).
-Any activity during this 15 minutes can't be detected, as calling the [Vehicle Data API](https://www.teslaapi.io/vehicles/state-and-settings#vehicle-data) would reset the car's inactivity timer, preventing the car from falling asleep.
+一般狀態查詢只能辨識在線、休眠或離線，不會告知每次短暫移動。這個版本使用[官方 Fleet API](configuration/api.md)：純 REST 的車況與軌跡密度取決於輪詢週期及車輛當時是否可達。沒有定位權限時仍可記錄已授權的非定位車況，但不會生成位置。選用的 Fleet Telemetry 可提高精度；在映像安全門檻解除前，請維持純 REST。
 
-Calling the [Vehicle API](https://www.teslaapi.io/vehicles/list#vehicle) does not reset the inactivity timer, but it only tells if the car is either online (driving, charging, idle, about to fall asleep) or asleep. It can't tell if an idle car started driving during the 'Time to Try Sleeping' period.
+## 哪些網路流量需要允許？
 
-## Which network flows must be authorized?
+進階部署可限制出站流量。TeslaMate 的 Fleet HTTPS（TCP 443）主機由設定區域決定；需要 DNS 解析，並應只允許對應的官方主機：
 
-⚠️ This is for advanced users!
+| 區域 | Fleet API 主機                        | 刷新權杖主機                        |
+| ---- | ------------------------------------- | ----------------------------------- |
+| `na` | `fleet-api.prd.na.vn.cloud.tesla.com` | `fleet-auth.prd.vn.cloud.tesla.com` |
+| `eu` | `fleet-api.prd.eu.vn.cloud.tesla.com` | `fleet-auth.prd.vn.cloud.tesla.com` |
+| `cn` | `fleet-api.prd.cn.vn.cloud.tesla.cn`  | `auth.tesla.cn`                     |
 
-You might want to prohibit all network flows except those necessary for teslamate.
-This is a common practice to harden an installation (e.g., to reduce the risk of data leakage).
-
-The following flows must be authorized (egress traffic and DNS resolution):
-
-HTTPS (TCP/443)  
-auth.tesla.com  
-owner-api.teslamotors.com  
-streaming.vn.teslamotors.com  
-nominatim.openstreetmap.org
-
-HTTP (TCP/80)  
-step.esa.int
-
-Note: This may change when TeslaMate is updated!
+選用服務另需 HTTPS：地址查詢使用 `nominatim.openstreetmap.org`，地形資料來源為 `s3.amazonaws.com` 與 `step.esa.int`，版本檢查使用 `api.github.com`。PostgreSQL 和 MQTT 留在內網。正式啟用遙測後才需要讓車輛從公開 TCP 443 經由 TLS Passthrough 連入自己的遙測服務；詳見 [Fleet API 設定](configuration/api.md)。
 
 ## Does TeslaMate have a public API? Can I read the database directly?
 

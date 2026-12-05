@@ -1,7 +1,4 @@
 {
-  "await": {
-    "state": "asleep"
-  },
   "car": {
     "efficiency": 0.153,
     "eid": 42,
@@ -10,7 +7,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Conversion of 'fetches the vehicle state if the stream becomes inactive' (streaming, suspended): logging is suspended via the declared suspend_logging call (strict-fetch response follows the call), then the inactive stream control triggers an immediate state fetch which reports asleep — the machine follows and the replay ends asleep.",
+  "description": "手動暫停輪詢後遙測靜默，車輛透過通常的 Fleet REST 輪詢確認休眠。休眠是回應處理完畢時就確立的狀態，不另加一個已經滿足的等待條件。",
   "events": [
     {
       "snapshot": true,

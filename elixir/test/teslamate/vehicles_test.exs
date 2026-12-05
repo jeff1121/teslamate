@@ -39,13 +39,13 @@ defmodule TeslaMate.VehiclesTest do
          ]}
       )
 
-    assert_receive {ApiMock, {:stream, 4040, _}}
+    assert_receive {ApiMock, {:stream, "zzzzzzz", _}}
 
     ref = Process.monitor(Vehicles)
 
     assert :ok = Vehicles.restart()
     assert_receive {:DOWN, ^ref, :process, {Vehicles, :nonode@nohost}, :normal}
-    assert_receive {ApiMock, {:stream, 4040, _}}
+    assert_receive {ApiMock, {:stream, "zzzzzzz", _}}
 
     refute_receive _
   end
@@ -68,8 +68,8 @@ defmodule TeslaMate.VehiclesTest do
          ]}
       )
 
-    assert_receive {ApiMock, {:stream, 2001, _}}
-    assert_receive {ApiMock, {:stream, 2002, _}}
+    assert_receive {ApiMock, {:stream, "aaaaaaa", _}}
+    assert_receive {ApiMock, {:stream, "bbbbbbb", _}}
 
     assert ["aaaaaaa", "bbbbbbb"] == Enum.map(Vehicles.list(), & &1.car.vin)
 
@@ -115,7 +115,7 @@ defmodule TeslaMate.VehiclesTest do
       with_mock Api, [:passthrough], list_vehicles: list_vehicles do
         assert {:ok, [%Car{vin: "VIN1"} = car]} = Vehicles.discover()
         assert is_pid(running_pid(car))
-        assert_receive {ApiMock, {:stream, 2001, _}}
+        assert_receive {ApiMock, {:stream, "VIN1", _}}
         assert_receive {Vehicles, :vehicles_changed}
         assert [%Vehicle.Summary{car: %Car{vin: "VIN1"}}] = Vehicles.list()
       end
@@ -124,7 +124,7 @@ defmodule TeslaMate.VehiclesTest do
     test "leaves running loggers untouched and is idempotent", ctx do
       %{answer: answer, list_vehicles: list_vehicles} = ctx
       {:ok, _} = start_supervised({Vehicles, vehicle: VehicleMock, vehicles: [@first]})
-      assert_receive {ApiMock, {:stream, 2001, _}}
+      assert_receive {ApiMock, {:stream, "VIN1", _}}
       [%Vehicle.Summary{car: first}] = Vehicles.list()
       first_pid = running_pid(first)
 
@@ -134,7 +134,7 @@ defmodule TeslaMate.VehiclesTest do
         assert {:ok, [%Car{vin: "VIN2"}]} = Vehicles.discover()
         assert_receive {Vehicles, :vehicles_changed}
         assert running_pid(first) == first_pid
-        assert_receive {ApiMock, {:stream, 2002, _}}
+        assert_receive {ApiMock, {:stream, "VIN2", _}}
 
         assert {:ok, []} = Vehicles.discover()
         refute_receive {Vehicles, :vehicles_changed}
@@ -172,8 +172,8 @@ defmodule TeslaMate.VehiclesTest do
         :ok = answer(answer, {:error, :not_signed_in})
         assert {:error, :not_signed_in} = Vehicles.discover()
 
-        :ok = answer(answer, {:error, :too_many_request, 30})
-        assert {:error, :too_many_request} = Vehicles.discover()
+        :ok = answer(answer, {:error, :too_many_requests, 30})
+        assert {:error, :too_many_requests} = Vehicles.discover()
 
         :ok = answer(answer, {:error, :timeout})
         assert {:error, :timeout} = Vehicles.discover()
@@ -185,7 +185,7 @@ defmodule TeslaMate.VehiclesTest do
     test "returns a database error to the caller and keeps the loggers", ctx do
       %{answer: answer, list_vehicles: list_vehicles} = ctx
       {:ok, _} = start_supervised({Vehicles, vehicle: VehicleMock, vehicles: [@first]})
-      assert_receive {ApiMock, {:stream, 2001, _}}
+      assert_receive {ApiMock, {:stream, "VIN1", _}}
       [%Vehicle.Summary{car: first}] = Vehicles.list()
       first_pid = running_pid(first)
       owner = Process.whereis(Vehicles)
@@ -243,7 +243,7 @@ defmodule TeslaMate.VehiclesTest do
     test "treats a vehicle between restarts as running", ctx do
       %{answer: answer, list_vehicles: list_vehicles} = ctx
       {:ok, _} = start_supervised({Vehicles, vehicle: VehicleMock, vehicles: [@first]})
-      assert_receive {ApiMock, {:stream, 2001, _}}
+      assert_receive {ApiMock, {:stream, "VIN1", _}}
       supervisor = GenServer.call(Vehicles, :supervisor)
       [{child_id, _pid, _type, _modules}] = Supervisor.which_children(supervisor)
 
@@ -292,7 +292,7 @@ defmodule TeslaMate.VehiclesTest do
         |> Car.changeset(%{vid: 333_333, eid: 2_222_222, vin: "1234"})
         |> Log.create_or_update_car()
 
-      with_mock Api, list_vehicles: fn -> {:ok, []} end do
+      with_mock Api, list_vehicles_for_startup: fn -> {:ok, []} end do
         now_ts = DateTime.utc_now() |> DateTime.to_unix(:millisecond)
 
         {:ok, _pid} =
@@ -315,7 +315,7 @@ defmodule TeslaMate.VehiclesTest do
 
       now_ts = DateTime.utc_now() |> DateTime.to_unix(:millisecond)
 
-      with_mock Api, list_vehicles: fn -> {:error, :not_signed_in} end do
+      with_mock Api, list_vehicles_for_startup: fn -> {:error, :not_signed_in} end do
         {:ok, _pid} =
           start_supervised(
             {ApiMock, name: :api_vehicle, events: [{:ok, online_event(now_ts)}], pid: self()}

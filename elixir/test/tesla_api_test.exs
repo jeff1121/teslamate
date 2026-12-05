@@ -2,6 +2,9 @@ defmodule TeslaApiTest do
   use ExUnit.Case, async: false
 
   import ExUnit.CaptureLog
+  import Mock
+
+  alias TeslaApi.{Auth, Error, Vehicle}
 
   test "redacts token query params from request logs" do
     secret = "secret-query-token"
@@ -30,41 +33,44 @@ defmodule TeslaApiTest do
     assert log =~ "POST https://[redacted]@auth.example/token -> 200"
   end
 
-  test "filters capitalized authorization headers from debug logs" do
-    secret = "secret-access-token"
-
+  test "車輛請求失敗時不在偵錯日誌或錯誤內容保留權杖" do
+    secret = "vehicle-access-marker"
     level = Logger.level()
     Logger.configure(level: :debug)
+    on_exit(fn -> Logger.configure(level: level) end)
 
     log =
-      try do
+      with_mock Tesla.Adapter.Finch,
+        call: fn env, _opts ->
+          body = %{"error" => "echoed-#{secret}"}
+          {:ok, %{env | status: 401, body: body}}
+        end do
         capture_log(fn ->
-          assert {:ok, %Tesla.Env{status: 200}} =
-                   Tesla.Middleware.Logger.call(
-                     %Tesla.Env{
-                       method: :get,
-                       url: "https://owner-api.teslamotors.com/api/1/vehicles",
-                       headers: [{"Authorization", "Bearer #{secret}"}]
-                     },
-                     [fn: fn env -> {:ok, %{env | status: 200, headers: [], body: nil}} end],
-                     tesla_api_logger_opts()
-                   )
+          assert {:error, %Error{reason: :unauthorized, env: env}} =
+                   Vehicle.list(%Auth{token: secret})
+
+          refute inspect(env) =~ secret
         end)
-      after
-        Logger.configure(level: level)
       end
 
+    assert log =~ "-> 401"
     refute log =~ secret
-    assert log =~ "Authorization: [FILTERED]"
   end
 
-  defp tesla_api_logger_opts do
-    TeslaApi.client().pre
-    |> Enum.find(fn
-      {Tesla.Middleware.Logger, :call, [_opts]} -> true
-      _middleware -> false
-    end)
-    |> elem(2)
-    |> List.first()
+  test "傳輸錯誤的任意內容不進入日誌或車輛錯誤" do
+    secret = "transport-error-marker"
+
+    log =
+      with_mock Tesla.Adapter.Finch, call: fn _env, _opts -> {:error, {:transport, secret}} end do
+        capture_log(fn ->
+          assert {:error, %Error{reason: :unknown} = error} =
+                   Vehicle.list(%Auth{token: "test-bearer"})
+
+          refute inspect(error) =~ secret
+        end)
+      end
+
+    assert log =~ "-> error"
+    refute log =~ secret
   end
 end

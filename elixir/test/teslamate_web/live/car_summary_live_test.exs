@@ -263,7 +263,9 @@ defmodule TeslaMateWeb.CarLive.SummaryTest do
 
       :ok = start_vehicles(events)
 
-      Process.sleep(300)
+      # 保險絲要累計到第 4 次連續錯誤才熔斷，而第一次錯誤出現的時間點取決於
+      # 一般輪詢間隔；因此等到車輛真的回報不健康，而不是固定睡眠 300 毫秒。
+      :ok = await_unhealthy()
 
       assert {:ok, _parent_view, html} =
                conn
@@ -656,6 +658,36 @@ defmodule TeslaMateWeb.CarLive.SummaryTest do
       assert attrs_map["class"] =~ "icon"
       assert attrs_map["data-tooltip"] == "View car location on Google Maps"
     end
+  end
+
+  # 等到車輛的 API 錯誤保險絲熔斷（`Vehicle.healthy?/1` 為 false），逾時則讓測試失敗。
+  defp await_unhealthy(timeout \\ 3_000) do
+    deadline = System.monotonic_time(:millisecond) + timeout
+    await_unhealthy_until(deadline, timeout)
+  end
+
+  defp await_unhealthy_until(deadline, timeout) do
+    cond do
+      unhealthy?() ->
+        :ok
+
+      System.monotonic_time(:millisecond) >= deadline ->
+        flunk("車輛未在 #{timeout} 毫秒內回報不健康")
+
+      true ->
+        Process.sleep(10)
+        await_unhealthy_until(deadline, timeout)
+    end
+  end
+
+  defp unhealthy? do
+    case Log.list_cars() do
+      [car | _] -> not TeslaMate.Vehicles.Vehicle.healthy?(car.id)
+      [] -> false
+    end
+  rescue
+    # 車輛行程尚未安裝保險絲
+    WithClauseError -> false
   end
 
   def start_vehicles(events \\ []) do

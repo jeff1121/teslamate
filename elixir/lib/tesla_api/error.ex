@@ -2,8 +2,8 @@ defmodule TeslaApi.Error do
   defexception [:reason, :message, :env]
 
   @redacted "[redacted]"
-  @sensitive_keys ~w(access_token refresh_token token authorization)
-  @sensitive_headers ~w(authorization)
+  @sensitive_keys ~w(access_token refresh_token token authorization client_secret password)
+  @sensitive_headers ~w(authorization proxy-authorization cookie set-cookie location)
 
   @impl true
   def message(%__MODULE__{message: message}) when is_binary(message), do: message
@@ -48,6 +48,7 @@ defmodule TeslaApi.Error do
       env
       | url: redact_url(env.url),
         query: redact_pairs(env.query),
+        body: nil,
         headers: redact_headers(env.headers),
         opts: redact_pairs(env.opts)
     }
@@ -58,7 +59,7 @@ defmodule TeslaApi.Error do
   defp redact_headers(headers) when is_list(headers) do
     Enum.map(headers, fn
       {key, value} when is_binary(key) ->
-        if sensitive_header?(key), do: {key, @redacted}, else: {key, value}
+        if String.downcase(key) in @sensitive_headers, do: {key, @redacted}, else: {key, value}
 
       other ->
         other
@@ -68,19 +69,19 @@ defmodule TeslaApi.Error do
   defp redact_headers(headers), do: headers
 
   @doc """
-  Redacts the credentials a URL can carry: its userinfo and its sensitive
-  query parameters.
+  遮蔽 URL 中可能夾帶憑證的使用者資訊、查詢參數及片段。
   """
   def redact_url(url) when is_binary(url) do
     case URI.parse(url) do
-      %URI{userinfo: nil, query: nil} ->
+      %URI{userinfo: nil, query: nil, fragment: nil} ->
         url
 
       uri ->
         URI.to_string(%URI{
           uri
           | userinfo: redact_userinfo(uri.userinfo),
-            query: redact_query(uri.query)
+            query: redact_query(uri.query),
+            fragment: nil
         })
     end
   rescue
@@ -122,12 +123,6 @@ defmodule TeslaApi.Error do
     do: key |> String.downcase() |> then(&(&1 in @sensitive_keys))
 
   defp sensitive_key?(_key), do: false
-
-  defp sensitive_header?(key) do
-    key
-    |> String.downcase()
-    |> then(&(&1 in @sensitive_headers))
-  end
 end
 
 defimpl Inspect, for: TeslaApi.Error do

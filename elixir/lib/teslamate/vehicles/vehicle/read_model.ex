@@ -20,9 +20,8 @@ defmodule TeslaMate.Vehicles.Vehicle.ReadModel do
 
   The geofence and the terrain elevation are derived from the shown
   position; the caller looks them up (`position/1`, `put_geofence/2`,
-  `put_terrain_elevation/2`). The shown elevation depends on the setup:
-  with streaming the newest one a frame reports, without it the terrain
-  elevation.
+  `put_terrain_elevation/2`)。顯示海拔優先使用啟用串流時收到的海拔；
+  沒有海拔資料時，回退至地形查詢結果。
 
   A field in `fields/0` shows a value only once a source reported it;
   `shown/2` holds exactly those fields, and `polled?/1` tells whether the
@@ -109,16 +108,20 @@ defmodule TeslaMate.Vehicles.Vehicle.ReadModel do
   def observe_frame(%__MODULE__{} = model, %Stream.Data{} = frame) do
     time = DateTime.to_unix(frame.time, :millisecond)
 
-    fields = [
-      latitude: frame.est_lat,
-      longitude: frame.est_lng,
-      heading: frame.est_heading,
-      power: frame.power,
-      speed: frame.speed,
-      shift_state: frame.shift_state,
-      battery_level: frame.soc,
-      elevation: frame.elevation
-    ]
+    fields =
+      for {field, source} <- [
+            latitude: :est_lat,
+            longitude: :est_lng,
+            heading: :est_heading,
+            power: :power,
+            speed: :speed,
+            shift_state: :shift_state,
+            battery_level: :soc,
+            elevation: :elevation
+          ],
+          Stream.Data.observed?(frame, source) do
+        {field, Map.fetch!(frame, source)}
+      end
 
     model
     |> observe_all(fields, time)
@@ -140,13 +143,16 @@ defmodule TeslaMate.Vehicles.Vehicle.ReadModel do
   @doc "Whether the terrain elevation belongs to the shown position."
   def terrain_current?(%__MODULE__{} = model), do: model.terrain_position == position(model)
 
+  @doc "最新串流觀測是否提供原始海拔。"
+  def stream_elevation?(%__MODULE__{shown: %{elevation: {elevation, _}}}),
+    do: not is_nil(elevation)
+
+  def stream_elevation?(%__MODULE__{}), do: false
+
   def base(%__MODULE__{base: base}), do: base
   def polled?(%__MODULE__{polled?: polled?}), do: polled?
 
-  @doc """
-  The shown frame fields and derived values, as reported (raw units). The
-  elevation is the frame's with streaming and the terrain's without it.
-  """
+  @doc "取得顯示欄位（原始單位）；沒有可用的串流海拔時顯示地形海拔。"
   def shown(%__MODULE__{shown: shown}, streaming?) do
     shown
     |> Map.new(fn {field, {value, _timestamp}} -> {field, value} end)
@@ -155,7 +161,15 @@ defmodule TeslaMate.Vehicles.Vehicle.ReadModel do
 
   ## Private
 
-  defp select_elevation(fields, true), do: Map.delete(fields, :terrain_elevation)
+  defp select_elevation(%{elevation: elevation} = fields, true) when not is_nil(elevation),
+    do: Map.delete(fields, :terrain_elevation)
+
+  defp select_elevation(fields, true) do
+    case Map.pop(fields, :terrain_elevation) do
+      {nil, fields} -> fields
+      {terrain, fields} -> Map.put(fields, :elevation, terrain)
+    end
+  end
 
   defp select_elevation(fields, false) do
     case Map.pop(fields, :terrain_elevation, :unobserved) do

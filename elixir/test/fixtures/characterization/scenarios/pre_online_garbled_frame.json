@@ -7,7 +7,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Pre-online check (streaming) with a garbled frame: from asleep the vehicle only probes, and a bare online answer without vehicle data connects the stream to check whether the online is real. The only frame arrives in another column layout than the one subscribed with — the power (0) in soc, the heading (120) in est_lat, the latitude in est_lng and shift_state, nothing in est_heading and power. The stream client drops it, so it neither confirms a fake online nor shows in the summary: the next bare probe hits the branch 'stream connected but nothing received, allow real online' exactly as without any frame, the following fetch loads vehicle data and the full payload takes the machine to online. Pin: states asleep then online, one stream connect; battery_level never 0, latitude never 120, shift_state never a latitude.",
+  "description": "車輛由休眠轉為在線時，欄位錯置的串流觀測不回報給車輛。沒有可用遙測仍必須能由 REST 詳細資料確認在線；摘要不得顯示該筆資料的異常電量、緯度或檔位。",
   "events": [
     {
       "vehicle": {

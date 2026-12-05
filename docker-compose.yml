@@ -10,7 +10,7 @@ x-common-config: &common-config
       max-size: "10224m"
       max-file: "30"
 
-# 只有網頁服務加入反向代理網路，資料庫與 MQTT 留在專用網路。
+# 需要反向代理的服務才加入 public-web；資料庫與 MQTT 留在專用網路。
 x-web-networks: &web-networks
   - teslamate
   - public-web
@@ -34,8 +34,6 @@ volumes:
   mosquitto-conf:
   mosquitto-data:
 
-
-
 services:
   teslamate:
     <<: *common-config
@@ -47,6 +45,21 @@ services:
     environment:
       <<: *tm-db-configs
       ENCRYPTION_KEY: "${TM_ENCRYPTION_KEY:?請設定 TM_ENCRYPTION_KEY}"
+      # 僅傳給 TeslaMate 所需的 Fleet 組態；Client Secret 不屬於這個服務。
+      TESLA_FLEET_CLIENT_ID: "${TESLA_FLEET_CLIENT_ID:-}"
+      TESLA_FLEET_REGION: "${TESLA_FLEET_REGION:-na}"
+      TESLA_AUTH_CLIENT_ID: "${TESLA_AUTH_CLIENT_ID:-}"
+      TESLA_API_HOST: "${TESLA_API_HOST:-}"
+      TESLA_AUTH_HOST: "${TESLA_AUTH_HOST:-}"
+      TESLA_AUTH_PATH: "${TESLA_AUTH_PATH:-/oauth2/v3}"
+      TESLA_API_POOL_SIZE: "${TESLA_API_POOL_SIZE:-10}"
+      POLLING_DRIVING_INTERVAL: "${POLLING_DRIVING_INTERVAL:-}"
+      POLLING_CHARGING_INTERVAL: "${POLLING_CHARGING_INTERVAL:-}"
+      POLLING_ONLINE_INTERVAL: "${POLLING_ONLINE_INTERVAL:-}"
+      POLLING_DEFAULT_INTERVAL: "${POLLING_DEFAULT_INTERVAL:-}"
+      POLLING_ASLEEP_INTERVAL: "${POLLING_ASLEEP_INTERVAL:-}"
+      POLLING_MINIMUM_INTERVAL: "${POLLING_MINIMUM_INTERVAL:-}"
+      DISABLE_MQTT: "${DISABLE_MQTT:-false}"
       MQTT_HOST: mosquitto
     ports:
       - "4000:4000"
@@ -81,6 +94,19 @@ services:
       - mosquitto-conf:/mosquitto/config
       - mosquitto-data:/mosquitto/data
 
+  # 正式組態只由 ACL 覆寫檔掛載；單開 profile 時映像會因缺少組態而停止。
+  fleet-telemetry:
+    <<: *common-config
+    image: docker.io/tesla/fleet-telemetry:v0.10.2@sha256:d9897fb8bc2842caba8606cc4b46da0365667eb96954b48879fab1a6c705a2ef
+    profiles: ["telemetry"]
+    networks: *web-networks
+    depends_on:
+      - mosquitto
+    expose:
+      - "8443"
+    cap_drop:
+      - ALL
+
   database:
     <<: *common-config
     image: "${POSTGRES_IMAGE:-docker.io/library/postgres:19-trixie}"
@@ -90,4 +116,3 @@ services:
       POSTGRES_DB: "${TM_DB_NAME:-teslamate}"
     volumes:
       - teslamate-db:/var/lib/postgresql
-

@@ -26,7 +26,7 @@ defmodule TeslaMateWeb.VehicleReload do
     )
   end
 
-  def hint({:error, :too_many_request}) do
+  def hint({:error, :too_many_requests}) do
     gettext(
       "The Tesla API rate limit was exceeded while fetching the vehicles. Please wait a few minutes before reloading."
     )

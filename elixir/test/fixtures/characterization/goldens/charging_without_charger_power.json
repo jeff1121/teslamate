@@ -348,14 +348,6 @@
       "stream": "connect"
     },
     {
-      "after_serve": 2,
-      "stream": "disconnect"
-    },
-    {
-      "after_serve": 5,
-      "stream": "connect"
-    },
-    {
       "after_serve": 8,
       "stream": "disconnect"
     }

@@ -4,14 +4,24 @@ defmodule TeslaApi.Auth.RefreshTest do
   import ExUnit.CaptureLog
   import Mock
 
-  alias TeslaApi.{Auth, Error}
+  alias TeslaApi.{Auth, Config, Error}
 
-  @auth %Auth{token: "qts-access-token", refresh_token: "refresh-token"}
+  @auth %Auth{token: "access-token", refresh_token: "refresh-token"}
+
+  setup do
+    config = Application.fetch_env!(:teslamate, Config)
+    configure_fleet(%{"TESLA_FLEET_CLIENT_ID" => "fleet-client-id"})
+    on_exit(fn -> Application.put_env(:teslamate, Config, config) end)
+  end
+
+  defp configure_fleet(env) do
+    Application.put_env(:teslamate, Config, Config.load!(&Map.get(env, &1)))
+  end
 
   defp adapter_mock(pid, response) do
     {Tesla.Adapter.Finch, [],
      call: fn %Tesla.Env{} = env, _opts ->
-       send(pid, :request)
+       send(pid, {:request, env})
 
        case response do
          {:error, _reason} = error -> error
@@ -39,18 +49,54 @@ defmodule TeslaApi.Auth.RefreshTest do
                refresh(status: 200, body: body)
     end
 
+    test "從新的 Fleet 權杖帶出 scopes、audience 與 region" do
+      body = %{"access_token" => FleetJWT.build(), "expires_in" => 28_800}
+
+      assert {{:ok, %Auth{} = auth}, _} = refresh(status: 200, body: body)
+
+      assert auth.scopes == ["openid", "offline_access", "vehicle_device_data"]
+      assert FleetJWT.na() in auth.audience
+      assert auth.region == "na"
+    end
+
+    test "不是 JWT 的新權杖不會讓刷新失敗，推導欄位留空" do
+      body = %{"access_token" => "opaque-access", "expires_in" => 28_800}
+
+      assert {{:ok, %Auth{scopes: [], audience: [], region: nil}}, _} =
+               refresh(status: 200, body: body)
+    end
+
+    test "回應是真正的 JSON 位元組（含 content-type）時也能解開" do
+      body = Jason.encode!(%{"access_token" => "access", "expires_in" => 60})
+      headers = [{"content-type", "application/json; charset=utf-8"}]
+
+      assert {{:ok, %Auth{token: "access", expires_in: 60}}, _} =
+               refresh(status: 200, headers: headers, body: body)
+    end
+
     # RFC 6749 §6
     test "keeps the current refresh token if the response brings no new one" do
-      body = %{"access_token" => "access", "expires_in" => 28_800}
-
-      assert {{:ok, %Auth{token: "access", refresh_token: "refresh-token"}}, _} =
-               refresh(status: 200, body: body)
+      for body <- [
+            %{"access_token" => "access", "expires_in" => 28_800},
+            %{"access_token" => "access", "refresh_token" => nil, "expires_in" => 28_800},
+            %{"access_token" => "access", "refresh_token" => "", "expires_in" => 28_800},
+            %{"access_token" => "access", "refresh_token" => "   ", "expires_in" => 28_800},
+            %{"access_token" => "access", "refresh_token" => 123, "expires_in" => 28_800},
+            %{"access_token" => "access", "refresh_token" => [], "expires_in" => 28_800}
+          ] do
+        assert {{:ok, %Auth{token: "access", refresh_token: "refresh-token"}}, _} =
+                 refresh(status: 200, body: body)
+      end
     end
 
     test "without an access token or its lifetime is an invalid response" do
       for response <- [
             [status: 200, body: %{"expires_in" => 28_800}],
+            [status: 200, body: %{"access_token" => "", "expires_in" => 28_800}],
+            [status: 200, body: %{"access_token" => "   ", "expires_in" => 28_800}],
             [status: 200, body: %{"access_token" => "access"}],
+            [status: 200, body: %{"access_token" => "access", "expires_in" => 0}],
+            [status: 200, body: %{"access_token" => "access", "expires_in" => -60}],
             [status: 200, headers: [{"content-type", "text/html"}], body: "<html></html>"],
             [status: 200, headers: [{"content-type", "application/json"}], body: "<html>"]
           ] do
@@ -70,7 +116,7 @@ defmodule TeslaApi.Auth.RefreshTest do
       assert {{:error, %Error{reason: :invalid_tokens} = error}, _} =
                refresh(status: 401, body: body)
 
-      assert error.message == "login_required: The refresh_token is invalid."
+      assert error.message == "login_required"
     end
 
     test "invalid_grant" do
@@ -84,8 +130,7 @@ defmodule TeslaApi.Auth.RefreshTest do
       body = %{"error" => "invalid_client", "error_description" => "Unknown client."}
 
       for status <- [401, 200] do
-        assert {{:error,
-                 %Error{reason: :token_refresh, message: "invalid_client: Unknown client."}}, _} =
+        assert {{:error, %Error{reason: :token_refresh, message: "invalid_client"}}, _} =
                  refresh(status: status, body: body)
       end
     end
@@ -96,25 +141,24 @@ defmodule TeslaApi.Auth.RefreshTest do
       assert {{:error, %Error{reason: :token_refresh}}, _} =
                refresh(status: 302, headers: [{"location", "https://example.com/token"}])
 
-      assert_received :request
-      refute_received :request
+      assert_received {:request, _}
+      refute_received {:request, _}
     end
 
-    test "a redirect target loses userinfo, query and fragment in message and header" do
-      location = "https://user:secret@example.com/token?refresh_token=secret#secret"
+    test "重導 URL 的任意路徑、帳密、查詢參數和片段不進入錯誤或日誌" do
+      locations = [
+        "https://user:marker@example.com/arbitrary-marker?refresh_token=marker#marker",
+        "/arbitrary-marker"
+      ]
 
-      assert {{:error, %Error{message: "redirected to https://example.com/token"} = error}, _} =
-               refresh(status: 302, headers: [{"location", location}])
+      for location <- locations do
+        assert {{:error, %Error{reason: :token_refresh, message: "HTTP 302"} = error}, log} =
+                 refresh(status: 302, headers: [{"location", location}])
 
-      assert Tesla.get_headers(error.env, "location") == ["https://example.com/token"]
-    end
-
-    test "a relative redirect names the resolved target" do
-      assert {{:error, %Error{message: message}}, _} =
-               refresh(status: 301, headers: [{"location", "/moved"}])
-
-      # The base is the auth host, which the environment may override.
-      assert message =~ ~r"^redirected to https?://[^/]+/moved$"
+        assert Tesla.get_headers(error.env, "location") == ["[redacted]"]
+        refute inspect(error) =~ "marker"
+        refute log =~ "marker"
+      end
     end
 
     test "a redirect without a location names the status" do
@@ -155,21 +199,76 @@ defmodule TeslaApi.Auth.RefreshTest do
     end
   end
 
-  test "keeps the userinfo of the auth host out of the log and the error" do
-    previous = System.get_env("TESLA_AUTH_HOST")
-    System.put_env("TESLA_AUTH_HOST", "https://user:secret@auth.example")
+  test "刷新請求使用設定的認證主機、權杖路徑及 Client ID" do
+    configure_fleet(%{
+      "TESLA_AUTH_HOST" => "https://auth.example",
+      "TESLA_AUTH_PATH" => "/custom/oauth/",
+      "TESLA_FLEET_CLIENT_ID" => "configured-client"
+    })
 
-    on_exit(fn ->
-      if previous,
-        do: System.put_env("TESLA_AUTH_HOST", previous),
-        else: System.delete_env("TESLA_AUTH_HOST")
-    end)
+    assert {{:ok, %Auth{}}, _log} =
+             refresh(status: 200, body: %{"access_token" => "access", "expires_in" => 60})
 
-    assert {{:error, %Error{env: env}}, log} = refresh(status: 503, body: "")
+    assert_received {:request, %Tesla.Env{url: "https://auth.example/custom/oauth/token"} = env}
+    assert URI.decode_query(env.body)["client_id"] == "configured-client"
+  end
 
-    refute log =~ "secret"
-    assert log =~ "POST https://[redacted]@auth.example"
-    assert env.url =~ "https://[redacted]@auth.example"
+  describe "官方第三方刷新表單" do
+    setup do
+      body = %{"access_token" => "access", "expires_in" => 60}
+      assert {{:ok, %Auth{}}, _log} = refresh(status: 200, body: body)
+      assert_received {:request, %Tesla.Env{} = env}
+      %{env: env}
+    end
+
+    test "以預設的 Fleet 權杖端點發出 POST", %{env: env} do
+      assert env.method == :post
+      assert env.url == "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token"
+    end
+
+    test "內容類型是 application/x-www-form-urlencoded", %{env: env} do
+      assert Tesla.get_header(env, "content-type") == "application/x-www-form-urlencoded"
+    end
+
+    test "表單只有 grant_type、client_id、refresh_token 三個欄位", %{env: env} do
+      assert URI.decode_query(env.body) == %{
+               "grant_type" => "refresh_token",
+               "client_id" => "fleet-client-id",
+               "refresh_token" => "refresh-token"
+             }
+    end
+
+    test "不帶 scope 與 client_secret", %{env: env} do
+      form = URI.decode_query(env.body)
+
+      refute Map.has_key?(form, "scope")
+      refute Map.has_key?(form, "client_secret")
+    end
+
+    test "要求 JSON 回應，且不送瀏覽器用的 Accept 標頭", %{env: env} do
+      assert Tesla.get_header(env, "accept") == "application/json"
+      assert Tesla.get_header(env, "accept-language") == nil
+    end
+  end
+
+  test "缺少 Client ID 時拒絕刷新，不向上游傳送權杖" do
+    configure_fleet(%{})
+
+    assert {{:error, %Error{reason: :missing_client_id, message: "TESLA_FLEET_CLIENT_ID"}}, _log} =
+             refresh(status: 503, body: "")
+
+    refute_received {:request, _}
+  end
+
+  test "上游錯誤即使回傳憑證，也不出現在錯誤內容與日誌" do
+    body = %{"error" => "invalid_grant", "error_description" => "refresh-token"}
+
+    assert {{:error, %Error{reason: :invalid_tokens, env: env} = error}, log} =
+             refresh(status: 400, body: body)
+
+    refute inspect(env) =~ "refresh-token"
+    refute inspect(error) =~ "refresh-token"
+    refute log =~ "refresh-token"
   end
 
   # The logger sits next to the adapter, after the JSON middleware, so a body

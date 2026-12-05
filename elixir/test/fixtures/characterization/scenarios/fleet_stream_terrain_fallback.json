@@ -1,4 +1,8 @@
 {
+  "await": {
+    "drives_closed": 1,
+    "state": "asleep"
+  },
   "car": {
     "efficiency": 0.153,
     "eid": 42,
@@ -7,7 +11,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Manual suspend whose strict fetch is rate-limited: twin of suspend_logging_api_error with too_many_request (retry after 900 s) as the strict-fetch response; fetch_strict/2 turns the 3-tuple into {:error, {:too_many_request, 900}} and the call handler replies with it \u2014 pinned in the calls section in the scenario's own error form. The parked poll then serves a plain online payload; one open online row, no await.",
+  "description": "行駛遙測沒有原始海拔，合法座標由既有 Terrain 補值。特徵化比較行程位置海拔和 MQTT 海拔主題，REST 結束行程後轉為休眠。",
   "events": [
     {
       "snapshot": true,
@@ -60,12 +64,22 @@
       }
     },
     {
-      "call": "suspend_logging"
+      "stream": "1704067210000,,1.0e4,60,,120,52.5146,13.3502,0,P,180,200,300"
     },
     {
-      "error": {
-        "too_many_request": 900
-      }
+      "stream": "1704067220000,10,10000.1,60,,120,52.52,13.36,5,D,180,200,300"
+    },
+    {
+      "stream": "1704067230000,15,10000.3,60,,120,52.53,13.37,10,D,180,200,300"
+    },
+    {
+      "stream": "1704067240000,20,10000.5,60,,120,52.54,13.38,2,N,180,200,300"
+    },
+    {
+      "stream": "1704067250000,3,10000.6,60,,120,52.545,13.385,1,R,180,200,300"
+    },
+    {
+      "stream": "1704067260000,,10000.6,60,,120,52.545,13.385,,P,180,200,300"
     },
     {
       "vehicle": {
@@ -75,24 +89,24 @@
           "charging_state": "Disconnected",
           "est_battery_range": 230.5,
           "ideal_battery_range": 250.0,
-          "timestamp": 1704067205000,
+          "timestamp": 1704067270000,
           "usable_battery_level": 59
         },
         "climate_state": {
           "inside_temp": 18.0,
           "is_climate_on": false,
           "outside_temp": 12.5,
-          "timestamp": 1704067205000
+          "timestamp": 1704067270000
         },
         "display_name": "blue",
         "drive_state": {
           "heading": 120,
-          "latitude": 52.514521,
-          "longitude": 13.350144,
+          "latitude": 52.545,
+          "longitude": 13.385,
           "power": 0,
-          "shift_state": null,
-          "speed": null,
-          "timestamp": 1704067205000
+          "shift_state": "P",
+          "speed": 0,
+          "timestamp": 1704067270000
         },
         "id": 42,
         "state": "online",
@@ -100,7 +114,7 @@
           "car_type": "model3",
           "exterior_color": "DeepBlue",
           "spoiler_type": "None",
-          "timestamp": 1704067205000,
+          "timestamp": 1704067270000,
           "trim_badging": "74d",
           "wheel_type": "Pinwheel18"
         },
@@ -109,17 +123,55 @@
           "car_version": "2026.20.1 abc123",
           "is_user_present": false,
           "locked": true,
-          "odometer": 10000.0,
+          "odometer": 10000.6,
           "sentry_mode": false,
-          "timestamp": 1704067205000
+          "timestamp": 1704067270000
         },
         "vin": "5YJ3E1EA1KF000001"
+      }
+    },
+    {
+      "vehicle": {
+        "display_name": "blue",
+        "state": "asleep"
       }
     }
   ],
   "settings": {
     "suspend_after_idle_min": 100000,
-    "suspend_min": 10,
-    "use_streaming_api": false
-  }
+    "suspend_min": 100000,
+    "use_streaming_api": true
+  },
+  "terrain": [
+    {
+      "elevation": 24,
+      "latitude": 52.514521,
+      "longitude": 13.350144
+    },
+    {
+      "elevation": 27,
+      "latitude": 52.5146,
+      "longitude": 13.3502
+    },
+    {
+      "elevation": 30,
+      "latitude": 52.52,
+      "longitude": 13.36
+    },
+    {
+      "elevation": 33,
+      "latitude": 52.53,
+      "longitude": 13.37
+    },
+    {
+      "elevation": 36,
+      "latitude": 52.54,
+      "longitude": 13.38
+    },
+    {
+      "elevation": 39,
+      "latitude": 52.545,
+      "longitude": 13.385
+    }
+  ]
 }

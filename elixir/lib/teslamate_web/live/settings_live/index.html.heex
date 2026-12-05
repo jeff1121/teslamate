@@ -5,6 +5,91 @@
   </ul>
 </nav>
 
+<section class="mb-5" aria-labelledby="fleet-status-title">
+  <h2 id="fleet-status-title" class="title is-4">{gettext("Fleet API")}</h2>
+  <p id="fleet-telemetry-status" role="status">
+    <%= cond do %>
+      <% @telemetry_connected? -> %>
+        {gettext("Fleet Telemetry is connected to its MQTT broker.")}
+      <% @telemetry_enabled? -> %>
+        {gettext("Fleet Telemetry is enabled but not connected to its MQTT broker.")}
+      <% true -> %>
+        {gettext("Fleet Telemetry is disabled. Vehicles use Fleet REST polling.")}
+    <% end %>
+  </p>
+  <%= if @fleet_authorization do %>
+    <p id="fleet-token-region">
+      {gettext("Fleet token region: %{region}",
+        region: @fleet_authorization.region || gettext("not reported")
+      )}
+    </p>
+    <p id="fleet-location-access">
+      <%= if @fleet_authorization.location? do %>
+        {gettext("The Fleet token grants vehicle_location.")}
+      <% else %>
+        {gettext("The Fleet token does not grant vehicle_location.")}
+      <% end %>
+    </p>
+    <p
+      :if={!@fleet_authorization.location?}
+      id="fleet-location-warning"
+      class="notification is-warning mt-3"
+    >
+      {gettext(
+        "Location permission is missing. Vehicles will continue logging without location data."
+      )}
+    </p>
+  <% else %>
+    <p>{gettext("No Fleet token is loaded.")}</p>
+  <% end %>
+
+  <p
+    :if={@fleet_vehicle_location_denied?}
+    id="fleet-vehicle-location-warning"
+    class="notification is-warning mt-3"
+    role="status"
+  >
+    {gettext(
+      "Location is denied for this vehicle. Its other Fleet data will continue to be logged."
+    )}
+  </p>
+
+  <details :if={@fleet_usage != []} class="mt-4">
+    <summary>{gettext("Fleet API usage and rate limits")}</summary>
+    <div class="table-container mt-2">
+      <table class="table is-narrow is-fullwidth" aria-describedby="fleet-usage-help">
+        <thead>
+          <tr>
+            <th scope="col">{gettext("Endpoint")}</th>
+            <th scope="col">{gettext("Requests")}</th>
+            <th scope="col">402</th>
+            <th scope="col">429</th>
+            <th scope="col">{gettext("Limit")}</th>
+            <th scope="col">{gettext("Remaining")}</th>
+            <th scope="col">{gettext("Wait at response (s)")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr :for={row <- @fleet_usage} id={"fleet-usage-#{row.endpoint}"}>
+            <th scope="row"><code>{row.endpoint}</code></th>
+            <td>{row.total}</td>
+            <td data-status="payment_required">{row.payment_required}</td>
+            <td data-status="too_many_requests">{row.too_many_requests}</td>
+            <td>{row.limit || "—"}</td>
+            <td data-field="remaining">{row.remaining || "—"}</td>
+            <td data-field="reset">{row.reset || "—"}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p id="fleet-usage-help" class="help">
+      {gettext(
+        "Counts reset when TeslaMate restarts and are not Tesla billing totals. Wait is the number of seconds reported when the response arrived, not a countdown."
+      )}
+    </p>
+  </details>
+</section>
+
 <%= if Enum.count(@car_settings) > 0 do %>
   <%= if Enum.count(@car_settings) > 1 do %>
     <div class="tabs is-centered is-boxed">
@@ -48,7 +133,7 @@
       <div class="column">
         <h2 class="title is-4">{gettext("Sleep Mode")}</h2>
 
-        <%= unless Ecto.Changeset.get_field(f.source, :use_streaming_api) do %>
+        <%= unless @telemetry_enabled? and Ecto.Changeset.get_field(f.source, :use_streaming_api) do %>
           <div class="field is-horizontal center-vertically">
             <div class="field-label is-normal">
               {label(f, :suspend_min, gettext("Time to Try Sleeping"), class: "label")}
@@ -137,17 +222,26 @@
 
     <div class="columns is-mobile is-centered">
       <div class="column">
-        <h2 class="title is-4">{gettext("Streaming API")}</h2>
+        <h2 class="title is-4">{gettext("Fleet Telemetry")}</h2>
         <div class="field is-horizontal center-vertically">
           <div class="field-label is-normal is-paddingless">
-            {label(f, :use_streaming_api, gettext("Enabled"), class: "label")}
+            {label(f, :use_streaming_api, gettext("Enable for this vehicle"), class: "label")}
           </div>
           <div class="field-body">
             <div class="field">
               <div class="control">
-                {checkbox(f, :use_streaming_api, class: "switch is-rounded is-success")}
+                {checkbox(f, :use_streaming_api,
+                  class: "switch is-rounded is-success",
+                  disabled: !@telemetry_enabled?,
+                  hidden_input: @telemetry_enabled?
+                )}
                 {label(f, :use_streaming_api, nil)}
               </div>
+              <p :if={!@telemetry_enabled?} class="help">
+                {gettext(
+                  "Configure Fleet Telemetry and set FLEET_TELEMETRY_ENABLED before enabling it for a vehicle."
+                )}
+              </p>
             </div>
           </div>
         </div>

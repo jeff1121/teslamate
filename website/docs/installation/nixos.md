@@ -25,6 +25,8 @@ We provide a flake module that can be used to install TeslaMate on NixOS. To use
 
 The options for the module are documented in the [module.nix](https://github.com/teslamate-org/teslamate/blob/48fb4fa2675ed742bf1b125a784dbbbcb1aceb24/nix/module.nix).
 
+部署本專案的 Fleet 版本時，請讓 Flake 指向包含此次遷移、且已完成驗證的提交。下列上游網址及舊版本只示範填法，不是此 Fleet 版本的來源。
+
 In the `inputs` section of your flake add:
 
 ```nix
@@ -56,6 +58,7 @@ config = services.teslamate = {
       #  - `ENCRYPTION_KEY` - encryption key used to encrypt database
       #  - `DATABASE_PASS` - password used to authenticate to database
       #  - `RELEASE_COOKIE` - unique value used by elixir for clustering
+      # 記錄車輛時，另填 `TESLA_FLEET_CLIENT_ID` 和 `TESLA_FLEET_REGION`（預設 na）。
       autoStart = true;
       listenAddress = "127.0.0.1";
       port = 4000;
@@ -114,7 +117,9 @@ If you want to use the TeslaMate web interface via a reverse proxy, you can use 
 
 ## Usage
 
-1. [Generate an access and refresh token](tokens.md)
+要記錄車輛，請在服務啟動前完成 [Fleet 應用程式與區域設定](../configuration/api.md#tesla-fleet-api)，將 `TESLA_FLEET_CLIENT_ID` 和 `TESLA_FLEET_REGION`（預設 `na`）加入 `services.teslamate.secretsFile` 所指的環境檔。只匯入舊資料時不需要 Client ID。不要將取權杖工具的 Client Secret 或使用者權杖放入這個檔案。
+
+1. [取得同一應用程式核發的 Fleet 權杖](tokens.md)
 2. Open the web interface [http://your-ip-address:4000](http://localhost:4000)
 3. Enter the access and refresh token on the sign-in page
 4. The Grafana dashboards are available at [http://your-ip-address:3000](http://localhost:3000). Log in with the default user `admin` (initial password `admin`) and enter a secure password.

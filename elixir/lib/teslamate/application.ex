@@ -25,6 +25,7 @@ defmodule TeslaMate.Application do
           TeslaMate.Repo,
           TeslaMate.Vault,
           TeslaMate.HTTP,
+          TeslaApi.Usage,
           TeslaMate.Api,
           TeslaMate.Updater,
           {Phoenix.PubSub, name: TeslaMate.PubSub},
@@ -33,6 +34,7 @@ defmodule TeslaMate.Application do
           TeslaMateWeb.Endpoint,
           TeslaMate.Terrain,
           TeslaMate.Terrain.Repair,
+          if(TeslaMate.FleetTelemetry.enabled?(), do: TeslaMate.FleetTelemetry),
           TeslaMate.Vehicles,
           if(mqtt_config != nil, do: {TeslaMate.Mqtt, mqtt_config}),
           TeslaMate.Repair

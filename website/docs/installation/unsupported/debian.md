@@ -154,6 +154,8 @@ sudo localectl set-locale LANG=en_US.UTF-8
 
 ## Starting TeslaMate at boot time
 
+若使用本專案的 Fleet 版本記錄車輛，請先完成 [Fleet 應用程式與區域設定](../../configuration/api.md#tesla-fleet-api)，在下列啟動方式中填入相符的 Client ID 和區域。不要將 Client Secret 或使用者權杖加入服務環境。
+
 import Tabs from "@theme/Tabs";
 import TabItem from "@theme/TabItem";
 
@@ -187,8 +189,10 @@ Environment="LC_CTYPE=en_US.UTF-8"
 Environment="TZ=Europe/Berlin"
 Environment="PORT=4000"
 Environment="ENCRYPTION_KEY=your_secure_encryption_key_here"
+Environment="TESLA_FLEET_CLIENT_ID="
+Environment="TESLA_FLEET_REGION=na"
 Environment="DATABASE_USER=teslamate"
-Environment="DATABASE_PASS=#your secure password!
+Environment="DATABASE_PASS=your_secure_password_here"
 Environment="DATABASE_NAME=teslamate"
 Environment="DATABASE_HOST=127.0.0.1"
 Environment="MQTT_HOST=127.0.0.1"
@@ -231,6 +235,8 @@ You should at least substitute the following details:
 
 ```bash
 export ENCRYPTION_KEY="your_secure_encryption_key_here"
+export TESLA_FLEET_CLIENT_ID=""
+export TESLA_FLEET_REGION="na"
 export DATABASE_USER="teslamate"
 export DATABASE_PASS="your_secure_password_here"
 export DATABASE_HOST="127.0.0.1"

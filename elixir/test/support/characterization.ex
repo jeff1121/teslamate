@@ -38,8 +38,8 @@ defmodule TeslaMate.Characterization do
           {"vehicle": {<raw Tesla API JSON, decoded by TeslaApi.Vehicle.result/1>}},
           {"snapshot": true, "vehicle": {...}},
           {"error": "vehicle_unavailable"},
-          {"error": {"too_many_request": 900}},
-          {"stream": "<data:update wire CSV value>"},
+          {"error": {"too_many_requests": 900}},
+          {"stream": "<重播用 CSV 欄位字串>"},
           {"stream_control": "inactive"},
           {"call": "suspend_logging"},
           {"call": "resume_logging"},
@@ -57,45 +57,26 @@ defmodule TeslaMate.Characterization do
   mirroring how one observed API response covers both endpoints; the pair
   counts as one serve toward the causal barrier.
 
-  A `stream` event is a `data:update` frame in its wire form — the
-  comma-separated value string — delivered through the production frame
-  handler (`TeslaApi.Stream.handle_frame/2`), tagged with the id the vehicle
-  connected the stream with: it decodes and validates the frame and passes
-  only a valid one to the receiver, as in production. The frame's `time`
-  column, decoded at load time, still advances the replay's clock, also for
-  a frame the handler drops. `stream_control` injects a stream status
-  event: `"inactive"`, `"vehicle_offline"`, `"too_many_disconnects"` or
-  `"tokens_expired"`. The reconnecting controls make the vehicle
-  disconnect and reconnect the stream inside their handler; the stream seam
-  answers that synchronous reconnect, and both interactions carry the serve
-  before the delivery.
+  `stream` 是重播夾具的 CSV 欄位字串。載入時轉成 `%TeslaApi.Stream.Data{}`，
+  只有有效觀測會送到車輛的 receiver。被丟棄的觀測仍依 `time` 推進重播時鐘。
+  正式 MQTT 的訊息解碼與聚合另從 `MqttHandler.handle_message/3` 驗證，
+  不使用此夾具格式。`stream_control` 可直接傳入 `"inactive"` 或
+  `"vehicle_offline"`。`"session_stopped"` 則結束連線替身，讓車輛收到
+  真正的 `DOWN`；車輛可在後續 REST 輪詢成功後重建 Session，不偽造中斷互動。
 
-  Stream events are delivered at the serve boundary: when the next API fetch
-  arrives, `ApiMock` pushes the pending events — a frame through the frame
-  handler, a control directly — to the receiver the vehicle registered when
-  connecting the stream, syncs on the vehicle (`:sys.get_state/1` — the
-  fetch task is parked inside the mock call while the vehicle is free), and
-  only then serves the API event. The interleaving of the events list is
-  deterministic, without a wall-clock wait. The delivery runs through a
-  proxy task and the proxy loop shared with the call seam
-  (`ApiMock.await_proxy/6`): a handler that calls back into the API
-  (the reconnecting controls connect a new stream) is answered from the loop
-  instead of deadlocking against the sync; a fetch call arriving during a
-  stream delivery is a concurrent poll, not part of the delivery, and waits
-  for the parked caller. In a replay the stream is a connection stub per
-  connect (as in production one WebSockex process per connection): it
-  records the vehicle's disconnect cast synchronously and exits, so a
-  monitor gets a real `DOWN` at once — the reconnect handler's one-second
-  wait never runs. The stub is synced at every serve boundary and at a
-  call's completion (`ApiMock.sync_stream/1`): a disconnect the vehicle cast
-  before its fetch call is in the stub's mailbox before the sync marker,
-  because `send` enqueues at once on one node, so it is recorded —
-  attributed to the serve before — before the serve counts. A scenario
-  cannot end in a stream or call event: the terminal must be an API event,
-  because the causal barrier repeats it — and not in an error event either,
-  whose unavailable counter keeps running under repeats. An `error` is a
+  下一次抓取抵達時，`ApiMock` 先扣住呼叫，將觀測或控制送給車輛註冊的
+  receiver，並用 `:sys.get_state/1` 同步，才回應該筆 API 事件。這讓事件
+  順序可重現，不靠固定延遲。如果車輛處理過程中又呼叫 API，由共用代理迴圈
+  `ApiMock.await_proxy/6` 回應；同時抵達的自動輪詢則等先前被扣住的呼叫完成。
+
+  重播時每次連線都有專用替身。替身收到車輛的中斷通知，記錄互動後結束，
+  讓車輛收到真正的 `DOWN`。`ApiMock.sync_stream/1` 在 API 回應前與呼叫完成
+  時同步替身，確保中斷互動歸到通知前已回應的索引。重播情境必須以 API 回應
+  結尾，不能以串流、呼叫或錯誤事件結尾，因為結束檢查會重複取用最後的回應。
+
+  An `error` is a
   reason string (`vehicle_unavailable`, `unknown`, `timeout`, …) or
-  `{"too_many_request": <seconds>}`, the rate-limit response `TeslaMate.Api`
+  `{"too_many_requests": <seconds>}`, the rate-limit response `TeslaMate.Api`
   returns as a 3-tuple with the retry-after seconds — served like any error,
   never a terminal (its backoff keeps running under repeats, and it is no
   halt). The barrier also refuses a terminal reached through the probe and
@@ -134,7 +115,7 @@ defmodule TeslaMate.Characterization do
   call is outer behaviour — what the UI would get back — and is captured in
   the golden's `calls` section in delivery order (`{"suspend_logging":
   "ok"}` or `{"suspend_logging": {"error": "user_present"}}`, or
-  `{"suspend_logging": {"error": {"too_many_request": 900}}}` when the
+  `{"suspend_logging": {"error": {"too_many_requests": 900}}}` when the
   strict fetch is rate-limited); a rejection is pinned, never a harness
   error. The section exists only when the scenario declares call events. A
   dying proxy and a call that never completes raise with named errors. A
@@ -262,14 +243,11 @@ defmodule TeslaMate.Characterization do
 
   ## Interactions
 
-  What the vehicle does to its neighbours without leaving a row or a topic
-  is pinned in the golden's `interactions` section: the stream it connects
-  (`Api.stream/3`) and disconnects (`Stream.disconnect/1`), and the kill it
-  asks of the vehicles supervisor. `ApiMock` records them — its connection
-  stub receives the disconnect cast and reports it, and the vehicles
-  stand-in reports the kill to it — each tagged with `after_serve`, the
-  collector's index of the API event served last (a snapshot's probe and
-  strict serve share one index):
+  Golden 的 `interactions` 記錄不會直接產生資料列或主題訊息的互動：
+  車輛透過 `Api.stream/3` 連線、透過 `Session.disconnect/1` 中斷串流，
+  或要求終止車輛監督程序。`ApiMock` 由連線替身或監督替身收集這些互動，
+  並附上最後一筆已回應 API 事件的 `after_serve`，同一筆快照的探測與詳細資料
+  共用索引：
 
       "interactions": [
         {"after_serve": 1, "stream": "connect"},
@@ -387,10 +365,8 @@ defmodule TeslaMate.Characterization do
       connected (`ApiMock.deliver_stream/2`), an unsupported control
       (`stream_control!/1`), a scenario ending in a stream or call event
       (`build_events/1`).
-    * No wall-clock wait at the stream seam: a reconnecting control is
-      answered from the proxy loop and its `DOWN` comes from the exiting
-      connection stub, never from the handler's one-second timeout
-      (`ApiMock.await_proxy/6`, `ApiMock.connect_stream/3`).
+    * 連線異常結束由替身實際退出並發出 `DOWN`；不以固定睡眠模擬重連。
+      代理迴圈仍可回應車輛在運作期間發出的串流請求。
     * Interactions cast before a serve are recorded before it: the stub is
       synced at every serve boundary and at a call's completion, so a
       disconnect carries the serve it followed (`ApiMock.sync_stream/1`).
@@ -463,7 +439,7 @@ defmodule TeslaMate.Characterization do
 
   alias TeslaMate.Mqtt.PubSub.VehicleSubscriber
   alias TeslaMate.Vehicles.Vehicle
-  alias TeslaMate.Characterization.{Clock, JsonNumber}
+  alias TeslaMate.Characterization.{Clock, JsonNumber, StreamFrame}
   alias TeslaMate.{Locations, Log, Repo}
 
   require Ecto.Query
@@ -793,6 +769,7 @@ defmodule TeslaMate.Characterization do
        deps_vehicles: {__MODULE__.Vehicles, vehicles},
        deps_locations: Locations,
        deps_clock: Clock,
+       deps_telemetry: {TelemetryMock, :default},
        import?: import?(input)}
       |> Supervisor.child_spec(
         id: {Vehicle, instance},
@@ -927,8 +904,8 @@ defmodule TeslaMate.Characterization do
 
   # The rate-limit rejection of the manual suspend carries the retry-after
   # seconds (fetch_strict/2); pinned in the scenario's own error form.
-  defp canonical_call({call, {:error, {:too_many_request, retry_after}}}),
-    do: %{Atom.to_string(call) => %{"error" => %{"too_many_request" => retry_after}}}
+  defp canonical_call({call, {:error, {:too_many_requests, retry_after}}}),
+    do: %{Atom.to_string(call) => %{"error" => %{"too_many_requests" => retry_after}}}
 
   defp canonical_call({call, {:error, %Ecto.Changeset{} = changeset}}) do
     errors = Ecto.Changeset.traverse_errors(changeset, fn {msg, _opts} -> msg end)
@@ -996,25 +973,23 @@ defmodule TeslaMate.Characterization do
         %{"vehicle" => raw} ->
           {:ok, TeslaApi.Vehicle.result(raw)}
 
-        %{"error" => %{"too_many_request" => retry_after}}
+        %{"error" => %{"too_many_requests" => retry_after}}
         when is_integer(retry_after) and retry_after > 0 ->
-          {:error, :too_many_request, retry_after}
+          {:error, :too_many_requests, retry_after}
 
         %{"error" => %{} = other} ->
           raise ArgumentError,
-                ~s("error" takes a reason string or {"too_many_request": <seconds>}, ) <>
+                ~s("error" takes a reason string or {"too_many_requests": <seconds>}, ) <>
                   "got #{inspect(other)}"
 
         %{"error" => reason} when is_binary(reason) ->
           {:error, String.to_existing_atom(reason)}
 
         %{"stream" => value} when is_binary(value) ->
-          %TeslaApi.Stream.Data{time: %DateTime{} = time} = TeslaApi.Stream.decode_frame!(value)
-          {:stream_delivery, {:frame, value, time}}
+          {:stream_delivery, StreamFrame.decode!(value)}
 
         %{"stream" => other} ->
-          raise ArgumentError,
-                ~s("stream" takes the data:update wire CSV value string, got #{inspect(other)})
+          raise ArgumentError, ~s("stream" 必須是 CSV 欄位字串，實際收到 #{inspect(other)})
 
         %{"stream_control" => control} ->
           {:stream_delivery, stream_control!(control)}
@@ -1041,7 +1016,7 @@ defmodule TeslaMate.Characterization do
                 "must be an API event, because the causal barrier repeats it"
 
       {:error, _, _} ->
-        raise "a scenario cannot end in a too_many_request event — its retry backoff " <>
+        raise "a scenario cannot end in a too_many_requests event — its retry backoff " <>
                 "keeps running under repeats, so it is never repeat-neutral and never a halt"
 
       {:error, _} when not halt? ->
@@ -1209,16 +1184,18 @@ defmodule TeslaMate.Characterization do
     end
   end
 
-  # The reconnecting controls (too_many_disconnects, tokens_expired) call
-  # back into the API synchronously; the stream seam answers that.
-  @stream_controls ~w(inactive vehicle_offline too_many_disconnects tokens_expired)
+  @stream_controls %{
+    "inactive" => :inactive,
+    "vehicle_offline" => :vehicle_offline,
+    "session_stopped" => :session_stopped
+  }
 
-  defp stream_control!(control) when control in @stream_controls,
-    do: String.to_existing_atom(control)
+  defp stream_control!(control) when is_map_key(@stream_controls, control),
+    do: Map.fetch!(@stream_controls, control)
 
   defp stream_control!(other) do
-    raise ArgumentError,
-          "unsupported stream_control #{inspect(other)} — allowed: #{inspect(@stream_controls)}"
+    allowed = @stream_controls |> Map.keys() |> Enum.sort() |> Enum.join(", ")
+    raise ArgumentError, "不支援 stream_control #{inspect(other)}，可用值：#{allowed}"
   end
 
   # Serve indices are assigned to API events only: stream deliveries never
@@ -1713,7 +1690,7 @@ defmodule TeslaMate.Characterization do
       {:awaits_vacuous?, _} ->
         flush_notifications()
 
-      {:"$websockex_cast", _} ->
+      {:"$gen_cast", :disconnect} ->
         flush_notifications()
     after
       0 -> :ok
@@ -1968,7 +1945,7 @@ defmodule TeslaMate.Characterization do
             {serve, [{position, "clock", ms, nil} | acc]}
 
           %{"stream" => value} when is_binary(value) ->
-            %TeslaApi.Stream.Data{time: %DateTime{} = time} = TeslaApi.Stream.decode_frame!(value)
+            {:frame, _data, time} = StreamFrame.decode!(value)
             {serve, [{position, "stream", DateTime.to_unix(time, :millisecond), nil} | acc]}
 
           _ ->

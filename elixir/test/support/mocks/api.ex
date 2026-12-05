@@ -7,12 +7,13 @@ defmodule ApiMock do
       :events,
       :pending_vehicle_data,
       :receiver,
-      :vid,
       :vehicle,
       :last_served,
       :stub,
       :stub_ref,
       :held_sign_in,
+      stream: [:test_pid],
+      observe_requests: false,
       sign_in: :ok,
       calls: [],
       interactions: []
@@ -27,9 +28,32 @@ defmodule ApiMock do
 
   def get_vehicle(name, id), do: GenServer.call(name, {:get_vehicle, id})
   def get_vehicle_with_state(name, id), do: GenServer.call(name, {:get_vehicle_with_state, id})
-  def stream(name, vid, receiver), do: GenServer.call(name, {:stream, vid, receiver})
+
+  def get_vehicle_with_state(name, vin, opts),
+    do: GenServer.call(name, {:get_vehicle_with_state, {:with_options, vin, opts}})
+
+  # 比照 Session.start_link/1，替身連結呼叫者，讓測試驗證車輛是否正確解除連結。
+  def stream(name, vin, receiver) do
+    case GenServer.call(name, {:stream, vin, receiver}) do
+      {:ok, pid, true} ->
+        true = Process.link(pid)
+        {:ok, pid}
+
+      {:ok, pid, false} ->
+        {:ok, pid}
+
+      {:error, _reason} = error ->
+        error
+    end
+  end
 
   def sign_in(name, tokens), do: GenServer.call(name, {:sign_in, tokens})
+
+  # 模擬 Session 異常終止。由測試直接結束已回報的替身，不必等待扣住請求的 API mock。
+  def crash_stream(stub) when is_pid(stub) do
+    true = Process.exit(stub, :kill)
+    :ok
+  end
 
   # Replies of delivered user-action calls, in delivery order — the outer
   # behaviour of the action (what the UI would get back), captured by the
@@ -50,6 +74,8 @@ defmodule ApiMock do
       pid: Keyword.fetch!(opts, :pid),
       events: Keyword.get(opts, :events, []),
       vehicle: Keyword.get(opts, :vehicle),
+      observe_requests: Keyword.get(opts, :observe_requests, false),
+      stream: opts |> Keyword.get(:stream, :test_pid) |> List.wrap(),
       sign_in: Keyword.get(opts, :sign_in, :ok)
     }
 
@@ -60,8 +86,10 @@ defmodule ApiMock do
   def handle_call(
         {:get_vehicle_with_state, id},
         _from,
-        %State{pending_vehicle_data: {id, result}} = state
-      ) do
+        %State{pending_vehicle_data: {vin, result}} = state
+      )
+      when id == vin or (is_tuple(id) and elem(id, 0) == :with_options and elem(id, 1) == vin) do
+    report_request(state, :get_vehicle_with_state, id)
     {:reply, result, advance_event(state)}
   end
 
@@ -134,6 +162,7 @@ defmodule ApiMock do
 
   def handle_call({action, id}, _from, %State{events: [event | _events]} = state)
       when action in [:get_vehicle, :get_vehicle_with_state] do
+    report_request(state, action, id)
     result = exec(event, action)
     %State{} = state = state |> sync_stream() |> mark_served(event)
 
@@ -170,7 +199,7 @@ defmodule ApiMock do
     end
   end
 
-  def handle_call({:stream, _vid, _receiver} = event, _from, %State{} = state) do
+  def handle_call({:stream, _vin, _receiver} = event, _from, %State{} = state) do
     {reply, state} = connect_stream(event, state)
     {:reply, reply, state}
   end
@@ -192,34 +221,45 @@ defmodule ApiMock do
     {:noreply, state}
   end
 
-  # In a characterization replay (the :vehicle option is set) the stream is
-  # a connection stub per :stream answer — as in production one WebSockex
-  # process per connection, which exits after :disconnect. The stub records
-  # the vehicle's Stream.disconnect/1 cast here synchronously and then exits,
-  # so the vehicle's monitor gets a real DOWN without any wall-clock wait
-  # (the reconnect handler waits up to 1 s for it). Mock-based tests keep the
-  # test process as the stream pid and see the cast themselves. The connect
-  # is shared by the regular handler above and the proxy loop (await_proxy/6).
-  defp connect_stream({:stream, vid, receiver} = event, %State{pid: pid} = state) do
+  # 每次連線依 :stream 選項回應，最後一項可重複使用。特徵化測試每次都開替身，
+  # 替身收到中斷通知後記錄互動、發出真正的 DOWN；單車測試預設由測試程序接收通知。
+  # 一般處理函式與重播代理共用此連線介面。
+  defp connect_stream({:stream, _vin, receiver} = event, %State{pid: pid} = state) do
     send(pid, {ApiMock, event})
 
-    state =
-      if state.vehicle do
-        stub = spawn_stub(self())
-        %State{state | stub: stub, stub_ref: Process.monitor(stub)}
-      else
-        %State{state | stub: pid}
-      end
+    {answer, state} = next_stream_answer(state)
 
-    {{:ok, state.stub},
-     %State{state | receiver: receiver, vid: vid} |> note_interaction({:stream, :connect})}
+    case answer do
+      {:error, _reason} = error ->
+        {error, state}
+
+      answer ->
+        {stub?, state} =
+          if answer == :stub or state.vehicle do
+            stub = spawn_stub(self())
+            # 特徵化重播由自己的收集器觀察互動。
+            if is_nil(state.vehicle), do: send(pid, {ApiMock, {:stream_stub, stub}})
+            {true, %State{state | stub: stub, stub_ref: Process.monitor(stub)}}
+          else
+            {false, %State{state | stub: pid, stub_ref: nil}}
+          end
+
+        {{:ok, state.stub, stub?},
+         %State{state | receiver: receiver} |> note_interaction({:stream, :connect})}
+    end
   end
+
+  defp next_stream_answer(%State{stream: [answer]} = state), do: {answer, state}
+
+  defp next_stream_answer(%State{stream: [answer | rest]} = state),
+    do: {answer, %State{state | stream: rest}}
 
   defp spawn_stub(mock), do: spawn(fn -> stub_loop(mock) end)
 
+  # 以 Session.disconnect/1 的非同步訊息測試正式中斷契約。
   defp stub_loop(mock) do
     receive do
-      {:"$websockex_cast", :disconnect} ->
+      {:"$gen_cast", :disconnect} ->
         :ok = record_interaction(mock, {:stream, :disconnect})
 
       {:sync, from, ref} ->
@@ -295,21 +335,26 @@ defmodule ApiMock do
     end)
   end
 
-  # A frame enters through the production frame handler, which validates it
-  # before the receiver sees it, tagged with the id the vehicle connected
-  # with; a status control reaches the receiver as TeslaApi.Stream emits it.
-  # The handler arms its 30 s :timeout in the proxy, and for a garbled frame
-  # the replacement of the connection; the replay drives no stream timeout and
-  # no connection, so both are cancelled.
-  defp push_stream({:frame, value, _time}, %State{vid: vid, receiver: receiver}) do
-    msg = Jason.encode!(%{"msg_type" => "data:update", "tag" => "#{vid}", "value" => value})
-    stream = %TeslaApi.Stream.State{vehicle_id: vid, receiver: receiver}
+  # 重播已正規化的車況觀測。被丟棄的夾具只推進時鐘，不呼叫車輛的 receiver。
+  defp push_stream({:frame, %TeslaApi.Stream.Data{} = frame, _time}, %State{receiver: receiver}),
+    do: receiver.(frame)
 
-    {:ok, %TeslaApi.Stream.State{timer: timer, replace_timer: replace_timer}} =
-      TeslaApi.Stream.handle_frame({:text, msg}, stream)
+  defp push_stream({:frame, nil, _time}, %State{}), do: :ok
 
-    for ref <- [timer, replace_timer], is_reference(ref), do: Process.cancel_timer(ref)
+  # 模擬 Session 自身結束，不透過車輛的 disconnect 通知，也不偽造 DOWN。
+  defp push_stream(:session_stopped, %State{stub: stub}) when is_pid(stub) do
+    ref = Process.monitor(stub)
+    Process.exit(stub, :shutdown)
+
+    receive do
+      {:DOWN, ^ref, :process, ^stub, :shutdown} -> :ok
+      {:DOWN, ^ref, :process, ^stub, _reason} -> raise "串流替身已提前結束"
+    after
+      5_000 -> raise "串流替身未在五秒內結束"
+    end
   end
+
+  defp push_stream(:session_stopped, %State{}), do: raise("沒有可結束的串流替身")
 
   defp push_stream(control, %State{receiver: receiver}) when is_atom(control),
     do: receiver.(control)
@@ -425,18 +470,18 @@ defmodule ApiMock do
         %State{} = state = state |> sync_stream() |> mark_served(event)
         await_proxy(proxy, label, advance_event(state), result, fetch, finish)
 
-      {:"$gen_call", from, {:stream, _vid, _receiver} = event} ->
+      {:"$gen_call", from, {:stream, _vin, _receiver} = event} ->
         # The vehicle's synchronous stream connect inside the handler (a
-        # settings toggle on, a reconnecting stream control): answered like
-        # the regular handler and attributed to last_served — the serve
+        # settings toggle on, a rebuild after the Session ended): answered
+        # like the regular handler and attributed to last_served — the serve
         # before the delivery.
         {reply, state} = connect_stream(event, state)
         GenServer.reply(from, reply)
         await_proxy(proxy, label, state, last, fetch, finish)
 
       {:"$gen_call", from, {:record, interaction}} ->
-        # The stub reporting the vehicle's Stream.disconnect/1 cast inside
-        # the handler (a settings toggle off, a reconnecting stream control).
+        # The stub reporting the vehicle's Session.disconnect/1 cast inside
+        # the handler (a settings toggle off, a Session rebuild).
         GenServer.reply(from, :ok)
         await_proxy(proxy, label, note_interaction(state, interaction), last, fetch, finish)
 
@@ -489,6 +534,20 @@ defmodule ApiMock do
     do: snapshot?(event)
 
   defp snapshot?(_event), do: false
+
+  defp report_request(
+         %State{observe_requests: true, pid: pid},
+         action,
+         {:with_options, vin, opts}
+       ) do
+    send(pid, {__MODULE__, {action, vin, opts}})
+  end
+
+  defp report_request(%State{observe_requests: true, pid: pid}, action, id) do
+    send(pid, {__MODULE__, {action, id}})
+  end
+
+  defp report_request(_state, _action, _id), do: :ok
 
   defp advance_event(%State{events: [_event]} = state),
     do: %State{state | pending_vehicle_data: nil}

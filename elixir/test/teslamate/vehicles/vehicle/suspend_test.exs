@@ -2,6 +2,7 @@ defmodule TeslaMate.Vehicles.Vehicle.SuspendTest do
   use TeslaMate.VehicleCase, async: false
 
   alias TeslaMate.Vehicles.Vehicle.Summary
+  alias TeslaMate.VehicleCase.FleetPollingClock
 
   test "suspends when idling", %{test: name} do
     now_ts = DateTime.utc_now() |> DateTime.to_unix(:millisecond)
@@ -27,10 +28,12 @@ defmodule TeslaMate.Vehicles.Vehicle.SuspendTest do
       fn -> Process.sleep(10_000) end
     ]
 
-    :ok = start_vehicle(name, events)
+    # 串流連線中時閒置門檻固定為 3 分鐘；以放慢閒置時間的時鐘維持
+    # 「約 6 次輪詢後才休眠」的比例（見 FleetPollingClock）。
+    :ok = start_vehicle(name, events, deps_clock: FleetPollingClock)
 
     assert_receive {:start_state, car, :online, date: _}
-    assert_receive {ApiMock, {:stream, 1000, _}}
+    assert_receive {ApiMock, {:stream, "1000", _}}
     assert_receive {:insert_position, ^car, %{}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online, since: s0}}}
 
@@ -39,7 +42,7 @@ defmodule TeslaMate.Vehicles.Vehicle.SuspendTest do
     assert_receive {:insert_position, ^car, %{}}
 
     assert_receive {:start_state, ^car, :asleep, [date: _]}
-    assert_receive {:"$websockex_cast", :disconnect}
+    assert_stream_disconnected()
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :asleep, since: s2}}}
     assert DateTime.diff(s1, s2, :nanosecond) < 0
 
@@ -72,10 +75,12 @@ defmodule TeslaMate.Vehicles.Vehicle.SuspendTest do
       fn -> Process.sleep(10_000) end
     ]
 
-    :ok = start_vehicle(name, events)
+    # 串流連線中時閒置門檻固定為 3 分鐘；以放慢閒置時間的時鐘維持
+    # 「約 6 次輪詢後才休眠」的比例（見 FleetPollingClock）。
+    :ok = start_vehicle(name, events, deps_clock: FleetPollingClock)
 
     assert_receive {:start_state, car, :online, date: _}
-    assert_receive {ApiMock, {:stream, 1000, _}}
+    assert_receive {ApiMock, {:stream, "1000", _}}
     assert_receive {:insert_position, ^car, %{}}
 
     assert_receive {:pubsub,
@@ -398,11 +403,13 @@ defmodule TeslaMate.Vehicles.Vehicle.SuspendTest do
       fn -> Process.sleep(10_000) end
     ]
 
-    :ok = start_vehicle(name, events)
+    # 串流連線中時閒置門檻固定為 3 分鐘；以放慢閒置時間的時鐘維持
+    # 「約 6 次輪詢後才休眠」的比例（見 FleetPollingClock）。
+    :ok = start_vehicle(name, events, deps_clock: FleetPollingClock)
 
     d0 = DateTime.from_unix!(now_ts, :millisecond)
     assert_receive {:start_state, car, :online, date: ^d0}
-    assert_receive {ApiMock, {:stream, 1000, _}}
+    assert_receive {ApiMock, {:stream, "1000", _}}
     assert_receive {:insert_position, ^car, %{}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 
@@ -411,7 +418,6 @@ defmodule TeslaMate.Vehicles.Vehicle.SuspendTest do
     assert_receive {:start_charging_process, ^car, %{latitude: +0.0, longitude: +0.0},
                     [address_id: 1]}
 
-    assert_receive {:"$websockex_cast", :disconnect}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :charging}}}
     assert_receive {:insert_position, ^car, %{}}
     assert_receive {:insert_charge, charge_id, %{date: _, charge_energy_added: 0.1}}
@@ -419,17 +425,16 @@ defmodule TeslaMate.Vehicles.Vehicle.SuspendTest do
     assert_receive {:complete_charging_process, ^charge_id}
 
     assert_receive {:start_state, ^car, :online, date: _}
-    assert_receive {ApiMock, {:stream, 1000, _}}
     assert_receive {:insert_position, ^car, %{}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 
-    # ...
+    # 充電結束不重開仍存活的遙測 Session。
 
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :suspended}}}
     assert_receive {:insert_position, ^car, %{}}
     assert_receive {:start_state, ^car, :asleep, [date: _]}, 50
-    assert_receive {:"$websockex_cast", :disconnect}
+    assert_stream_disconnected()
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :asleep}}}
 
     refute_receive _
@@ -644,11 +649,16 @@ defmodule TeslaMate.Vehicles.Vehicle.SuspendTest do
         fn -> Process.sleep(10_000) end
       ]
 
+      # 串流連線中時閒置門檻固定為 3 分鐘；以放慢閒置時間的時鐘維持
+      # 「約 6 次輪詢後才休眠」的比例（見 FleetPollingClock）。
       :ok =
-        start_vehicle(name, events, settings: %{req_not_unlocked: false})
+        start_vehicle(name, events,
+          settings: %{req_not_unlocked: false},
+          deps_clock: FleetPollingClock
+        )
 
       assert_receive {:start_state, car, :online, date: _}
-      assert_receive {ApiMock, {:stream, 1000, _}}
+      assert_receive {ApiMock, {:stream, "1000", _}}
       assert_receive {:insert_position, ^car, %{}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online, since: s0}}}
 
