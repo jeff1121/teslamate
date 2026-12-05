@@ -203,19 +203,4 @@ defmodule TeslaApi.AuthTest do
       assert {:ok, %Auth{region: nil}} = Auth.validate_fleet_token(auth(claims), "na")
     end
   end
-
-  describe "region/1（供串流在 #12 改寫前沿用）" do
-    test "中國區對應 :chinese，其餘為 :global" do
-      assert Auth.region(%Auth{region: "cn"}) == :chinese
-      assert Auth.region(%Auth{region: "na"}) == :global
-      assert Auth.region(%Auth{region: "eu"}) == :global
-    end
-
-    test "Auth 沒有區域時採用設定的區域，絕不從權杖前綴推導" do
-      assert Auth.region(%Auth{token: "cn-looks-like-owners-token"}) == :global
-
-      configure_region("cn")
-      assert Auth.region(%Auth{token: "qts-token"}) == :chinese
-    end
-  end
 end

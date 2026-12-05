@@ -146,16 +146,6 @@ defmodule TeslaApi.Auth do
     end
   end
 
-  @doc """
-  串流端點所屬的區域，供串流在 #12 改寫前沿用既有的 `:chinese` / `:global` 分流。
-
-  以權杖推導的區域為準，沒有時採用設定的區域；不再從權杖前綴或簽發者推導。
-  """
-  @spec region(t) :: :chinese | :global
-  def region(%__MODULE__{region: "cn"}), do: :chinese
-  def region(%__MODULE__{region: region}) when region in ["na", "eu"], do: :global
-  def region(%__MODULE__{}), do: if(Config.region() == "cn", do: :chinese, else: :global)
-
   defp check_scope(%__MODULE__{scopes: scopes}) do
     if @vehicle_scope in scopes do
       :ok

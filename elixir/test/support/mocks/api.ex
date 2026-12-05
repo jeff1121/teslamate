@@ -346,21 +346,26 @@ defmodule ApiMock do
     end)
   end
 
-  # A frame enters through the production frame handler, which validates it
-  # before the receiver sees it, tagged with the id the vehicle connected
-  # with; a status control reaches the receiver as TeslaApi.Stream emits it.
-  # The handler arms its 30 s :timeout in the proxy, and for a garbled frame
-  # the replacement of the connection; the replay drives no stream timeout and
-  # no connection, so both are cancelled.
-  defp push_stream({:frame, value, _time}, %State{vid: vid, receiver: receiver}) do
-    msg = Jason.encode!(%{"msg_type" => "data:update", "tag" => "#{vid}", "value" => value})
-    stream = %TeslaApi.Stream.State{vehicle_id: vid, receiver: receiver}
+  # 重播已正規化的車況觀測。被丟棄的夾具只推進時鐘，不呼叫車輛的 receiver。
+  defp push_stream({:frame, %TeslaApi.Stream.Data{} = frame, _time}, %State{receiver: receiver}),
+    do: receiver.(frame)
 
-    {:ok, %TeslaApi.Stream.State{timer: timer, replace_timer: replace_timer}} =
-      TeslaApi.Stream.handle_frame({:text, msg}, stream)
+  defp push_stream({:frame, nil, _time}, %State{}), do: :ok
 
-    for ref <- [timer, replace_timer], is_reference(ref), do: Process.cancel_timer(ref)
+  # 模擬 Session 自身結束，不透過車輛的 disconnect 通知，也不偽造 DOWN。
+  defp push_stream(:session_stopped, %State{stub: stub}) when is_pid(stub) do
+    ref = Process.monitor(stub)
+    Process.exit(stub, :shutdown)
+
+    receive do
+      {:DOWN, ^ref, :process, ^stub, :shutdown} -> :ok
+      {:DOWN, ^ref, :process, ^stub, _reason} -> raise "串流替身已提前結束"
+    after
+      5_000 -> raise "串流替身未在五秒內結束"
+    end
   end
+
+  defp push_stream(:session_stopped, %State{}), do: raise("沒有可結束的串流替身")
 
   defp push_stream(control, %State{receiver: receiver}) when is_atom(control),
     do: receiver.(control)
