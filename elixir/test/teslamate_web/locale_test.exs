@@ -115,6 +115,11 @@ defmodule TeslaMateWeb.LocaleTest do
     html = build_conn() |> get("/settings?locale=zh_Hant") |> html_response(200)
     assert html_lang(html) == ["zh-Hant"]
     assert html =~ "設定"
+    assert html =~ "尚未載入 Fleet 權杖。"
+
+    sign_in_html = build_conn() |> get("/sign_in?locale=zh_Hant") |> html_response(200)
+    assert html_lang(sign_in_html) == ["zh-Hant"]
+    assert sign_in_html =~ "Fleet API 區域："
   end
 
   test "session persists the locale across requests", %{conn: conn} do
